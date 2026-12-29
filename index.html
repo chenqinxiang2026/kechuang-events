@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>科创部门 · 赛事中心</title>
+<meta name="description" content="科创部门赛事安排、报名时间与比赛日程">
+<style>
+:root{--blue:#2563eb;--cyan:#06b6d4;--ink:#0f172a;--muted:#64748b;--bg:#f4f7fb;--card:#fff;--line:#e2e8f0;--green:#16a34a;--amber:#d97706;--gray:#94a3b8}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
+a{color:inherit;text-decoration:none}.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+header{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.nav{display:flex;align-items:center;justify-content:space-between;height:64px}.brand{font-weight:800;font-size:19px}.brand span{color:var(--blue)}
+.nav nav{display:flex;gap:22px;color:var(--muted);font-size:15px}.nav nav a:hover{color:var(--blue)}
+.hero{background:linear-gradient(135deg,#1d4ed8,#0891b2);color:#fff;padding:64px 0 56px}
+.hero h1{margin:0 0 14px;font-size:clamp(32px,6vw,52px);line-height:1.15}.hero p{margin:0;max-width:680px;font-size:17px;line-height:1.8;opacity:.92}
+.stats{display:flex;gap:14px;flex-wrap:wrap;margin-top:30px}.stat{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:14px 20px;min-width:130px}
+.stat b{display:block;font-size:26px}.stat small{opacity:.85}
+section{padding:44px 0 8px}h2{margin:0 0 6px;font-size:26px}.sub{color:var(--muted);margin:0 0 22px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px}
+.toolbar input,.toolbar select{padding:11px 14px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:15px}
+.toolbar input{flex:1;min-width:200px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 4px 18px rgba(15,23,42,.05)}
+.card h3{margin:10px 0 8px;font-size:19px;line-height:1.4}.card p{color:var(--muted);line-height:1.7;margin:0 0 14px}
+.badge{display:inline-block;padding:4px 11px;border-radius:999px;font-size:13px;font-weight:700}
+.open{background:#dcfce7;color:var(--green)}.soon{background:#fef3c7;color:var(--amber)}.ended{background:#e2e8f0;color:var(--gray)}.cat{background:#dbeafe;color:var(--blue)}
+.meta{font-size:14px;line-height:2;color:#334155}.meta b{color:var(--ink)}
+.btn{display:inline-block;margin-top:14px;background:var(--blue);color:#fff;padding:10px 18px;border-radius:12px;font-weight:700}
+.empty{background:#fff;border:1.5px dashed #cbd5e1;border-radius:18px;padding:44px 24px;text-align:center;color:var(--muted);line-height:1.9}
+.empty b{display:block;color:var(--ink);font-size:19px;margin-bottom:4px}
+.timeline{background:#fff;border:1px solid var(--line);border-radius:18px;padding:10px 24px}
+.trow{display:flex;gap:18px;padding:16px 0;border-bottom:1px solid var(--line)}.trow:last-child{border:0}
+.tdate{flex:0 0 118px;font-weight:800;color:var(--blue)}.trow small{color:var(--muted)}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.step{background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px}.step i{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--blue);color:#fff;font-style:normal;font-weight:800;margin-bottom:12px}
+.step p{color:var(--muted);line-height:1.75;margin:6px 0 0}
+footer{margin-top:56px;background:#0f172a;color:#cbd5e1;padding:38px 0;line-height:1.9}footer b{color:#fff}
+@media(max-width:640px){.nav nav{display:none}.trow{flex-direction:column;gap:4px}}
+</style>
+</head>
+<body>
+<header><div class="wrap nav">
+  <div class="brand">科创部门 <span>赛事中心</span></div>
+  <nav><a href="#events">赛事列表</a><a href="#calendar">赛事日历</a><a href="#notices">通知公告</a><a href="#guide">报名指南</a><a href="#contact">联系我们</a></nav>
+</div></header>
+
+<div class="hero"><div class="wrap">
+  <h1 id="deptName">科创部门赛事中心</h1>
+  <p>汇集部门各类科技创新赛事的报名时间、比赛安排与重要通知，让每一位同学都能提前规划、准时参赛。</p>
+  <div class="stats">
+    <div class="stat"><b id="statTotal">0</b><small>全部赛事</small></div>
+    <div class="stat"><b id="statOpen">0</b><small>报名中</small></div>
+    <div class="stat"><b id="statSoon">0</b><small>即将开始</small></div>
+  </div>
+</div></div>
+
+<main class="wrap">
+  <section id="events">
+    <h2>赛事列表</h2><p class="sub">查看赛事安排、报名截止时间与参赛要求</p>
+    <div class="toolbar">
+      <input id="keyword" type="search" placeholder="搜索赛事名称…">
+      <select id="statusFilter"><option value="">全部状态</option><option value="open">报名中</option><option value="soon">即将开始</option><option value="ended">已结束</option></select>
+      <select id="catFilter"><option value="">全部类别</option></select>
+    </div>
+    <div id="eventGrid" class="grid"></div>
+  </section>
+
+  <section id="calendar">
+    <h2>赛事日历</h2><p class="sub">按报名截止时间排序，越靠前越紧急</p>
+    <div id="timeline" class="timeline"></div>
+  </section>
+
+  <section id="notices">
+    <h2>通知公告</h2><p class="sub">部门发布的赛事通知与重要提醒</p>
+    <div id="noticeList" class="grid"></div>
+  </section>
+
+  <section id="guide">
+    <h2>报名指南</h2><p class="sub">参加赛事的一般流程，具体以各赛事通知为准</p>
+    <div class="steps">
+      <div class="step"><i>1</i><b>查看赛事</b><p>在赛事列表中找到感兴趣的赛事，确认报名时间和参赛对象。</p></div>
+      <div class="step"><i>2</i><b>组队报名</b><p>按赛事要求组建队伍，在报名截止前提交报名信息。</p></div>
+      <div class="step"><i>3</i><b>准备作品</b><p>按赛题要求完成作品，注意提交格式和截止时间。</p></div>
+      <div class="step"><i>4</i><b>参加比赛</b><p>按通知参加答辩或现场比赛，提前确认地点和签到时间。</p></div>
+    </div>
+  </section>
+</main>
+
+<footer id="contact"><div class="wrap">
+  <b id="footDept">科创部门</b><br>
+  <span id="contactText">联系方式待更新</span><br>
+  <small>赛事信息以学校及赛事主办方正式通知为准。</small>
+</div></footer>
+
+<script>
+/* ===== 部门信息：在这里修改 ===== */
+const SITE = {
+  department: "科创部门",          // 部门全称
+  contact: "联系方式待更新"          // 咨询方式，如 QQ群 / 邮箱 / 办公室地点
+};
+
+/* ===== 赛事数据：在这里添加赛事 =====
+   status 不用填，页面会按日期自动判断：报名中 / 即将开始 / 已结束
+   示例（去掉注释符号即可参考）：
+   {
+     title: "赛事名称",
+     category: "创新创业",                 // 类别
+     intro: "一句话介绍这个赛事。",
+     signupStart: "2027-03-01",          // 报名开始
+     signupEnd: "2027-03-20",            // 报名截止
+     contestDate: "2027-04-10",          // 比赛时间
+     place: "学校报告厅",                 // 地点
+     audience: "全校学生，可跨专业组队",   // 参赛对象
+     link: "https://example.com"         // 报名/通知链接，没有就留空 ""
+   },
+*/
+const EVENTS = [
+];
+
+/* ===== 通知公告：在这里添加 =====
+   { date: "2027-03-01", title: "通知标题", content: "通知内容。" },
+*/
+const NOTICES = [
+];
+
+const $ = id => document.getElementById(id);
+const today = new Date(); today.setHours(0,0,0,0);
+const parse = s => s ? new Date(s + "T00:00:00") : null;
+const fmt = s => s ? s.replaceAll("-", "年").replace(/年(\d+)年/, "年$1月") + "日" : "待定";
+
+function statusOf(e){
+  const start = parse(e.signupStart), end = parse(e.signupEnd);
+  if (end && today > end) return "ended";
+  if (start && today < start) return "soon";
+  return "open";
+}
+const STATUS = {open:["报名中","open"], soon:["即将开始","soon"], ended:["已结束","ended"]};
+
+function daysLeft(e){
+  const end = parse(e.signupEnd);
+  if (!end) return "";
+  const d = Math.round((end - today) / 86400000);
+  if (d > 0) return "报名截止还剩 " + d + " 天";
+  if (d === 0) return "今天报名截止";
+  return "报名已截止";
+}
+
+function renderEvents(){
+  const kw = $("keyword").value.trim(), st = $("statusFilter").value, cat = $("catFilter").value;
+  const list = EVENTS.filter(e =>
+    (!kw || e.title.includes(kw)) &&
+    (!st || statusOf(e) === st) &&
+    (!cat || e.category === cat));
+  $("eventGrid").innerHTML = list.length ? list.map(e => {
+    const [label, cls] = STATUS[statusOf(e)];
+    return `<article class="card">
+      <span class="badge ${cls}">${label}</span> <span class="badge cat">${e.category || "赛事"}</span>
+      <h3>${e.title}</h3><p>${e.intro || ""}</p>
+      <div class="meta">
+        <b>报名时间：</b>${fmt(e.signupStart)} — ${fmt(e.signupEnd)}<br>
+        <b>比赛时间：</b>${fmt(e.contestDate)}<br>
+        <b>比赛地点：</b>${e.place || "待定"}<br>
+        <b>参赛对象：</b>${e.audience || "待定"}<br>
+        <b>${daysLeft(e)}</b>
+      </div>
+      ${e.link ? `<a class="btn" href="${e.link}" target="_blank" rel="noopener">查看通知 / 报名</a>` : ""}
+    </article>`;
+  }).join("") : `<div class="empty" style="grid-column:1/-1"><b>赛事信息更新中</b>新的赛事安排发布后会第一时间更新在这里，敬请关注。</div>`;
+}
+
+function renderTimeline(){
+  const list = [...EVENTS].sort((a,b) => (a.signupEnd||"9999") < (b.signupEnd||"9999") ? -1 : 1);
+  $("timeline").innerHTML = list.length ? list.map(e =>
+    `<div class="trow"><div class="tdate">${fmt(e.signupEnd)}</div>
+     <div><b>${e.title}</b><br><small>报名截止 · 比赛时间 ${fmt(e.contestDate)} · ${daysLeft(e)}</small></div></div>`
+  ).join("") : `<div class="trow"><div>暂无赛事安排，更新后这里会按截止时间自动排序。</div></div>`;
+}
+
+function renderNotices(){
+  $("noticeList").innerHTML = NOTICES.length ? NOTICES.map(n =>
+    `<article class="card"><span class="badge cat">${fmt(n.date)}</span><h3>${n.title}</h3><p>${n.content}</p></article>`
+  ).join("") : `<div class="empty" style="grid-column:1/-1"><b>暂无通知</b>部门通知发布后会显示在这里。</div>`;
+}
+
+$("deptName").textContent = SITE.department + "赛事中心";
+$("footDept").textContent = SITE.department;
+$("contactText").textContent = SITE.contact;
+$("statTotal").textContent = EVENTS.length;
+$("statOpen").textContent = EVENTS.filter(e => statusOf(e) === "open").length;
+$("statSoon").textContent = EVENTS.filter(e => statusOf(e) === "soon").length;
+[...new Set(EVENTS.map(e => e.category).filter(Boolean))].forEach(c => {
+  const o = document.createElement("option"); o.value = c; o.textContent = c; $("catFilter").appendChild(o);
+});
+["keyword","statusFilter","catFilter"].forEach(id => $(id).addEventListener("input", renderEvents));
+renderEvents(); renderTimeline(); renderNotices();
+</script>
+</body>
+</html>
