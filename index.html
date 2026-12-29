@@ -4,102 +4,93 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>广东科技学院 · 科创部门赛事中心</title>
-<link rel="icon" href="emblem.webp" type="image/webp">
 <meta name="description" content="广东科技学院科创部门赛事安排、报名时间、比赛日程与通知公告">
-<style>
-:root{--blue:#1e4fa0;--cyan:#0f8b8d;--navy:#1e3a8a;--teal:#0f766e;--paper:#faf7f4;--ink:#0f172a;--muted:#64748b;--bg:#f4f7fb;--card:#fff;--line:#e2e8f0;--green:#16a34a;--amber:#d97706;--gray:#94a3b8;--red:#dc2626}
-*{box-sizing:border-box}
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
-a{color:inherit;text-decoration:none}
-.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
-header{position:sticky;top:0;z-index:10;background:rgba(250,247,244,.95);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
-.nav{display:flex;align-items:center;justify-content:space-between;height:64px;gap:16px}
-.brand{display:flex;align-items:center}.logo{height:40px;width:auto;display:block}
-.nav nav{display:flex;gap:20px;color:var(--muted);font-size:15px}.nav nav a:hover{color:var(--blue)}
-.hero{background:linear-gradient(135deg,var(--navy),var(--teal));color:#fff;padding:60px 0 52px}
-.hero .school{opacity:.85;font-size:15px;margin:0 0 8px;letter-spacing:.05em}
-.hero h1{margin:0 0 14px;font-size:clamp(30px,5.5vw,48px);line-height:1.2}
-.hero-emblem{width:96px;height:96px;border-radius:50%;background:#fff;padding:4px;margin-bottom:18px;display:block;box-shadow:0 6px 20px rgba(0,0,0,.18)}.hero .motto{margin:0 0 18px;font-size:15px;letter-spacing:.2em;opacity:.9}.hero p{margin:0;max-width:680px;font-size:17px;line-height:1.8;opacity:.92}
-.stats{display:flex;gap:14px;flex-wrap:wrap;margin-top:28px}
-.stat{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:14px 20px;min-width:130px}
-.stat b{display:block;font-size:26px}.stat small{opacity:.85}
-section{padding:44px 0 8px;scroll-margin-top:72px}
-h2{margin:0 0 6px;font-size:26px}.sub{color:var(--muted);margin:0 0 22px}
-.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px}
-.toolbar input,.toolbar select{padding:11px 14px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:15px;font-family:inherit}
-.toolbar input{flex:1;min-width:200px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:18px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 4px 18px rgba(15,23,42,.05);display:flex;flex-direction:column}
-.card h3{margin:10px 0 8px;font-size:19px;line-height:1.4}
-.card p{color:var(--muted);line-height:1.7;margin:0 0 12px}
-.badge{display:inline-block;padding:4px 11px;border-radius:999px;font-size:13px;font-weight:700;margin-right:4px}
-.open{background:#dcfce7;color:var(--green)}.soon{background:#fef3c7;color:var(--amber)}.ended{background:#e2e8f0;color:var(--gray)}
-.lv-国家级{background:#fee2e2;color:var(--red)}.lv-国际{background:#ede9fe;color:#7c3aed}.lv-省级{background:#dbeafe;color:var(--blue)}.lv-校级{background:#e0f2fe;color:var(--cyan)}
-.mode{background:#f1f5f9;color:#334155}
-.meta{font-size:14px;line-height:2;color:#334155}.meta b{color:var(--ink)}
-.tips{margin:12px 0 0;padding:12px 14px;background:#f8fafc;border-left:3px solid var(--cyan);border-radius:8px;font-size:14px;line-height:1.7;color:#334155}
-.btn{display:inline-block;margin-top:14px;background:var(--blue);color:#fff;padding:10px 18px;border-radius:12px;font-weight:700;align-self:flex-start}
-.empty{background:#fff;border:1.5px dashed #cbd5e1;border-radius:18px;padding:44px 24px;text-align:center;color:var(--muted);line-height:1.9;grid-column:1/-1}
-.empty b{display:block;color:var(--ink);font-size:19px;margin-bottom:4px}
-.timeline{background:#fff;border:1px solid var(--line);border-radius:18px;padding:10px 24px}
-.trow{display:flex;gap:18px;padding:16px 0;border-bottom:1px solid var(--line)}.trow:last-child{border:0}
-.tdate{flex:0 0 118px;font-weight:800;color:var(--blue)}.trow small{color:var(--muted)}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
-.step{background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px}
-.step i{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--blue);color:#fff;font-style:normal;font-weight:800;margin-bottom:12px}
-.step p{color:var(--muted);line-height:1.75;margin:6px 0 0}
-footer{margin-top:56px;background:#0f172a;color:#cbd5e1;padding:38px 0;line-height:1.9}footer b{color:#fff}
-footer a{color:#93c5fd}
-@media(max-width:640px){.nav nav{display:none}.trow{flex-direction:column;gap:4px}.tdate{flex:none}}
-</style>
+<link rel="icon" href="emblem.webp" type="image/webp">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header><div class="wrap nav">
-  <a class="brand" href="#"><img class="logo" src="emblem.webp" alt="广东科技学院"></a>
-  <nav><a href="#events">赛事列表</a><a href="#calendar">赛事日历</a><a href="#notices">通知公告</a><a href="#guide">报名指南</a><a href="#contact">联系我们</a></nav>
-</div></header>
 
-<div class="hero"><div class="wrap">
-  <img class="hero-emblem" src="emblem.webp" alt="广东科技学院校徽">
-  <p class="school">广东科技学院 · 科创部门</p>
-  <p class="motto">崇德 · 尚学 · 精艺 · 笃行</p>
-  <h1>科创部门赛事中心</h1>
-  <p>汇集部门各类科技创新赛事的报名时间、比赛安排与重要通知，让每一位同学都能提前规划、准时参赛。</p>
-  <div class="stats">
-    <div class="stat"><b id="statTotal">0</b><small>全部赛事</small></div>
-    <div class="stat"><b id="statOpen">0</b><small>报名中</small></div>
-    <div class="stat"><b id="statSoon">0</b><small>即将开始</small></div>
+<!-- 顶部导航 -->
+<header class="site-header">
+  <div class="wrap nav">
+    <a class="brand" href="#top" aria-label="返回顶部"><img src="emblem.webp" alt="广东科技学院"></a>
+    <button id="menuBtn" class="menu-btn" aria-label="打开菜单" aria-expanded="false" aria-controls="siteNav">☰</button>
+    <nav id="siteNav" class="site-nav">
+      <a href="#focus">近期重点</a>
+      <a href="#events">赛事列表</a>
+      <a href="#calendar">赛事日历</a>
+      <a href="#notices">通知公告</a>
+      <a href="#guide">报名指南</a>
+      <a href="#contact">联系我们</a>
+    </nav>
   </div>
-</div></div>
+</header>
+
+<!-- 首页横幅 -->
+<div class="hero" id="top">
+  <div class="wrap">
+    <img class="hero-emblem" src="emblem.webp" alt="广东科技学院校徽">
+    <p class="school">广东科技学院 · 科创部门</p>
+    <p class="motto" id="slogan"></p>
+    <h1 id="siteTitle">科创部门赛事中心</h1>
+    <p class="hero-intro" id="siteIntro"></p>
+    <div class="stats">
+      <div class="stat"><b id="statTotal">0</b><small>全部赛事</small></div>
+      <div class="stat"><b id="statOpen">0</b><small>报名中</small></div>
+      <div class="stat"><b id="statSoon">0</b><small>即将开始</small></div>
+    </div>
+  </div>
+</div>
 
 <main class="wrap">
+
+  <!-- 近期重点：置顶和最近截止的赛事 -->
+  <section id="focus">
+    <h2>近期重点</h2>
+    <p class="sub">置顶赛事优先，其余按报名截止时间从近到远排列</p>
+    <div id="focusList" class="grid"></div>
+  </section>
+
+  <!-- 赛事列表：搜索与筛选 -->
   <section id="events">
-    <h2>赛事列表</h2><p class="sub">可按状态、级别、参赛方式和月份筛选，查看报名截止与比赛时间</p>
+    <h2>赛事列表</h2>
+    <p class="sub">按关键词、状态、类别或级别筛选，点击卡片查看详情</p>
     <div class="toolbar">
-      <input id="keyword" type="search" placeholder="搜索赛事名称或关键词…">
-      <select id="statusFilter"><option value="">全部状态</option><option value="open">报名中</option><option value="soon">即将开始</option><option value="ended">已结束</option></select>
-      <select id="levelFilter"><option value="">全部级别</option><option value="国家级">国家级</option><option value="国际">国际</option><option value="省级">省级</option><option value="校级">校级</option></select>
-      <select id="modeFilter"><option value="">个人/团队</option><option value="个人">可个人参赛</option><option value="团队">需组队参赛</option></select>
-      <select id="monthFilter"><option value="">全部月份</option></select>
-      <select id="catFilter"><option value="">全部类别</option></select>
+      <input id="keyword" type="search" placeholder="搜索赛事名称或关键词…" aria-label="搜索赛事">
+      <select id="statusFilter" aria-label="按状态筛选">
+        <option value="">全部状态</option>
+        <option value="open">报名中</option>
+        <option value="soon">即将开始</option>
+        <option value="ended">已结束</option>
+      </select>
+      <select id="categoryFilter" aria-label="按类别筛选"><option value="">全部类别</option></select>
+      <select id="levelFilter" aria-label="按级别筛选"><option value="">全部级别</option></select>
+      <button id="resetFilter" class="ghost-btn" type="button">清空筛选</button>
     </div>
+    <div id="loadError" class="alert" hidden></div>
     <div id="eventGrid" class="grid"></div>
   </section>
 
+  <!-- 赛事日历：按报名截止排序的时间线 -->
   <section id="calendar">
-    <h2>赛事日历</h2><p class="sub">按报名截止时间排序，越靠前越紧急</p>
+    <h2>赛事日历</h2>
+    <p class="sub">按报名截止时间排序，越靠前越紧急</p>
     <div id="timeline" class="timeline"></div>
   </section>
 
+  <!-- 通知公告 -->
   <section id="notices">
-    <h2>通知公告</h2><p class="sub">部门发布的赛事通知与重要提醒</p>
+    <h2>通知公告</h2>
+    <p class="sub">部门发布的赛事通知与重要提醒，按日期从新到旧排列</p>
     <div id="noticeList" class="grid"></div>
   </section>
 
+  <!-- 报名指南 -->
   <section id="guide">
-    <h2>报名指南</h2><p class="sub">参加赛事的一般流程，具体以各赛事通知和主办方正式通知为准</p>
+    <h2>报名指南</h2>
+    <p class="sub">参加赛事的一般流程，具体以各赛事通知和主办方正式通知为准</p>
     <div class="steps">
-      <div class="step"><i>1</i><b>查看赛事</b><p>按级别、月份或参赛方式筛选，确认报名时间和参赛条件。</p></div>
+      <div class="step"><i>1</i><b>查看赛事</b><p>按级别、类别或状态筛选，确认报名时间和参赛条件。</p></div>
       <div class="step"><i>2</i><b>组队报名</b><p>按赛事要求组建队伍，在报名截止前向部门提交报名信息。</p></div>
       <div class="step"><i>3</i><b>准备作品</b><p>对照赛题要求完成作品，注意提交格式和截止时间。</p></div>
       <div class="step"><i>4</i><b>参加比赛</b><p>按通知参加答辩或现场比赛，提前确认地点和签到时间。</p></div>
@@ -107,138 +98,23 @@ footer a{color:#93c5fd}
   </section>
 </main>
 
-<footer id="contact"><div class="wrap">
-  <b>广东科技学院 科创部门</b><br>
-  咨询电话：<a href="tel:13536836192">13536836192</a><br>
-  <small>赛事信息以学校及赛事主办方正式通知为准。</small>
-</div></footer>
+<!-- 页脚 -->
+<footer id="contact" class="site-footer">
+  <div class="wrap">
+    <b id="footDept">科创部门</b><br>
+    <span id="contactText"></span><br>
+    <small id="footNote"></small>
+  </div>
+</footer>
 
-<script>
-/* ===== 部门信息 ===== */
-const SITE = {
-  department: "广东科技学院科创部门",
-  contact: "咨询电话：13536836192"
-};
+<!-- 赛事详情弹层 -->
+<div id="modal" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <button id="modalClose" class="modal-close" aria-label="关闭">×</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
 
-/* ===== 赛事数据：在这里添加赛事 =====
-   level: 国家级 / 国际 / 省级 / 校级
-   mode: 个人 / 团队 / 个人或团队
-   status 不用填，页面会按日期自动判断
-   {
-     title: "赛事名称",
-     category: "创新创业",
-     level: "国家级",
-     mode: "团队",
-     intro: "一句话介绍这个赛事。",
-     requirements: "参赛条件，如学历、人数、专业要求。",
-     signupStart: "2027-03-01",
-     signupEnd: "2027-03-20",
-     contestDate: "2027-04-10",
-     place: "学校报告厅",
-     tips: "备赛建议，一两句话。",
-     link: "https://example.com"       // 没有就留空 ""
-   },
-*/
-const EVENTS = [
-];
-
-/* ===== 通知公告：在这里添加 =====
-   { date: "2027-03-01", title: "通知标题", content: "通知内容。" },
-*/
-const NOTICES = [
-];
-
-const $ = id => document.getElementById(id);
-const today = new Date(); today.setHours(0,0,0,0);
-const parse = s => s ? new Date(s + "T00:00:00") : null;
-const fmt = s => {
-  if (!s) return "待定";
-  const [y,m,d] = s.split("-");
-  return `${y}年${Number(m)}月${Number(d)}日`;
-};
-
-function statusOf(e){
-  const start = parse(e.signupStart), end = parse(e.signupEnd);
-  if (end && today > end) return "ended";
-  if (start && today < start) return "soon";
-  return "open";
-}
-const STATUS = {open:["报名中","open"], soon:["即将开始","soon"], ended:["已结束","ended"]};
-
-function daysLeft(e){
-  const end = parse(e.signupEnd);
-  if (!end) return "";
-  const d = Math.round((end - today) / 86400000);
-  if (d > 0) return "报名截止还剩 " + d + " 天";
-  if (d === 0) return "今天报名截止";
-  return "报名已截止";
-}
-
-function monthOf(e){
-  const s = e.contestDate || e.signupStart || e.signupEnd;
-  return s ? s.slice(0,7) : "";
-}
-
-function renderEvents(){
-  const kw = $("keyword").value.trim();
-  const st = $("statusFilter").value, lv = $("levelFilter").value;
-  const md = $("modeFilter").value, mo = $("monthFilter").value, cat = $("catFilter").value;
-  const list = EVENTS.filter(e =>
-    (!kw || e.title.includes(kw) || (e.intro||"").includes(kw)) &&
-    (!st || statusOf(e) === st) &&
-    (!lv || e.level === lv) &&
-    (!md || (e.mode||"").includes(md)) &&
-    (!mo || monthOf(e) === mo) &&
-    (!cat || e.category === cat));
-  $("eventGrid").innerHTML = list.length ? list.map(e => {
-    const [label, cls] = STATUS[statusOf(e)];
-    return `<article class="card">
-      <div><span class="badge ${cls}">${label}</span>
-      ${e.level ? `<span class="badge lv-${e.level}">${e.level}</span>` : ""}
-      ${e.mode ? `<span class="badge mode">${e.mode}参赛</span>` : ""}</div>
-      <h3>${e.title}</h3><p>${e.intro || ""}</p>
-      <div class="meta">
-        <b>报名时间：</b>${fmt(e.signupStart)} — ${fmt(e.signupEnd)}<br>
-        <b>比赛时间：</b>${fmt(e.contestDate)}<br>
-        <b>比赛地点：</b>${e.place || "待定"}<br>
-        <b>参赛条件：</b>${e.requirements || "待定"}<br>
-        <b>${daysLeft(e)}</b>
-      </div>
-      ${e.tips ? `<div class="tips"><b>备赛建议：</b>${e.tips}</div>` : ""}
-      ${e.link ? `<a class="btn" href="${e.link}" target="_blank" rel="noopener">查看通知 / 报名</a>` : ""}
-    </article>`;
-  }).join("") : `<div class="empty"><b>暂无符合条件的赛事</b>可以调整筛选条件，或关注后续发布的赛事安排。</div>`;
-}
-
-function renderTimeline(){
-  const list = [...EVENTS].sort((a,b) => (a.signupEnd||"9999") < (b.signupEnd||"9999") ? -1 : 1);
-  $("timeline").innerHTML = list.length ? list.map(e =>
-    `<div class="trow"><div class="tdate">${fmt(e.signupEnd)}</div>
-     <div><b>${e.title}</b><br><small>报名截止 · 比赛时间 ${fmt(e.contestDate)} · ${daysLeft(e)}</small></div></div>`
-  ).join("") : `<div class="trow"><div>暂无赛事安排，更新后这里会按截止时间自动排序。</div></div>`;
-}
-
-function renderNotices(){
-  $("noticeList").innerHTML = NOTICES.length ? NOTICES.map(n =>
-    `<article class="card"><span class="badge mode">${fmt(n.date)}</span><h3>${n.title}</h3><p>${n.content}</p></article>`
-  ).join("") : `<div class="empty"><b>暂无通知</b>部门通知发布后会显示在这里。</div>`;
-}
-
-/* 初始化 */
-$("deptName") && ($("deptName").textContent = SITE.department);
-$("statTotal").textContent = EVENTS.length;
-$("statOpen").textContent = EVENTS.filter(e => statusOf(e) === "open").length;
-$("statSoon").textContent = EVENTS.filter(e => statusOf(e) === "soon").length;
-
-[...new Set(EVENTS.map(monthOf).filter(Boolean))].sort().forEach(m => {
-  const [y,mm] = m.split("-");
-  const o = document.createElement("option"); o.value = m; o.textContent = `${y}年${Number(mm)}月`; $("monthFilter").appendChild(o);
-});
-[...new Set(EVENTS.map(e => e.category).filter(Boolean))].forEach(c => {
-  const o = document.createElement("option"); o.value = c; o.textContent = c; $("catFilter").appendChild(o);
-});
-["keyword","statusFilter","levelFilter","modeFilter","monthFilter","catFilter"].forEach(id => $(id).addEventListener("input", renderEvents));
-renderEvents(); renderTimeline(); renderNotices();
-</script>
+<script src="script.js"></script>
 </body>
 </html>

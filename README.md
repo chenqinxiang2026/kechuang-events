@@ -1,29 +1,95 @@
 # 科创部门赛事中心
 
-科创部门赛事信息网页：展示赛事安排、报名时间、比赛日程与通知公告，方便同学们提前规划、准时参赛。
+广东科技学院科创部门的赛事信息网页：展示赛事安排、报名时间、比赛日程与通知公告，方便同学们提前规划、准时参赛。
 
-网页地址：https://chenqinxiang2026.github.io/kechuang-events/
+- 网站地址：https://chenqinxiang2026.github.io/kechuang-events/
+- 仓库地址：https://github.com/chenqinxiang2026/kechuang-events
 
-## 如何更新赛事
+## 文件说明
 
-打开 `index.html`，找到 `<script>` 里的 `EVENTS` 数组，按下面格式添加一条赛事（注意每条末尾的逗号）：
+| 文件 | 作用 | 是否需要改 |
+|---|---|---|
+| `events.json` | 部门信息、赛事、通知数据 | **日常只改这个** |
+| `index.html` | 页面结构 | 一般不用改 |
+| `styles.css` | 页面样式 | 一般不用改 |
+| `script.js` | 页面逻辑 | 一般不用改 |
+| `logo.png` | 顶部校名标志 | 替换图片即可 |
+| `emblem.webp` | 校徽（首页横幅、浏览器图标） | 替换图片即可 |
 
-```js
-{
-  title: "赛事名称",
-  category: "创新创业",
-  intro: "一句话介绍这个赛事。",
-  signupStart: "2027-03-01",
-  signupEnd: "2027-03-20",
-  contestDate: "2027-04-10",
-  place: "学校报告厅",
-  audience: "全校学生，可跨专业组队",
-  link: "https://example.com"
-},
+## 修改部门名称和联系方式
+
+打开 `events.json`，修改 `site` 部分：
+
+```json
+"site": {
+  "department": "广东科技学院科创部门",
+  "title": "科创部门赛事中心",
+  "slogan": "崇德 · 尚学 · 精艺 · 笃行",
+  "intro": "页面横幅上的介绍文字。",
+  "contact": "咨询电话：13536836192",
+  "phone": "13536836192",
+  "note": "赛事信息以学校及赛事主办方正式通知为准。"
+}
 ```
 
-- 状态（报名中 / 即将开始 / 已结束）和报名倒计时会按日期自动计算，不用手动改。
-- 通知公告加在 `NOTICES` 数组里：`{ date: "2027-03-01", title: "标题", content: "内容" }`
-- 部门全称和联系方式在 `SITE` 里修改。
+## 添加赛事
 
-提交修改后，GitHub Pages 会在几分钟内自动更新网页。
+打开 `events.json`，在 `events` 数组里添加一条（注意每条之间用逗号隔开，最后一条后面不加逗号）：
+
+```json
+{
+  "id": "2027-innovation-cup",
+  "title": "示例：全国大学生创新创业大赛",
+  "category": "创新创业",
+  "level": "国家级",
+  "intro": "一句话介绍这个赛事。",
+  "description": "较详细的赛事介绍，可以分段写。",
+  "signupStart": "2027-03-01",
+  "signupEnd": "2027-03-20",
+  "contestDate": "2027-04-10",
+  "place": "学校报告厅",
+  "audience": "全校学生，可跨专业组队",
+  "teamSize": "3 人",
+  "requirements": "本科及以上在读学生。",
+  "link": "https://example.com",
+  "pinned": false
+}
+```
+
+字段说明：
+
+- `id`：唯一编号，不能与其他赛事重复，建议用"年份-名称"的形式。
+- `level`：只能填 国家级、国际、省级、校级（会用于筛选）。
+- `signupStart`、`signupEnd`、`contestDate`：日期格式必须是 `年-月-日`，例如 `2027-03-01`。不清楚的留空 `""`，页面会显示"待定"。
+- `link`：官方通知或报名网址，必须以 `https://` 或 `http://` 开头，没有就留空 `""`。
+- `pinned`：设为 `true` 会置顶到"近期重点"。
+- 报名状态（报名中 / 即将开始 / 已结束）和倒计时会根据日期自动计算，不需要手动填写。
+
+## 添加通知
+
+在 `events.json` 的 `notices` 数组里添加：
+
+```json
+{ "date": "2027-03-01", "title": "通知标题", "content": "通知内容。" }
+```
+
+## 发布和更新
+
+1. 修改 `events.json` 后，把文件提交到仓库的 `main` 分支。
+2. GitHub Pages 会在几分钟内自动更新网页，刷新页面即可看到变化。
+3. 提交前建议检查：JSON 的括号和逗号是否完整；日期格式是否为 `年-月-日`。
+
+## 本地预览
+
+直接双击打开 `index.html` 时，浏览器会因为安全限制无法读取 `events.json`，页面会显示"数据加载失败"。需要在本文件夹下启动一个本地服务器再预览：
+
+```bash
+python -m http.server 8000
+```
+
+然后在浏览器打开 http://localhost:8000 。
+
+## 注意事项
+
+- 赛事信息应以学校和赛事主办方的正式通知为准，录入前请核对日期和条件。
+- 页面是纯静态网站，没有后台，所有内容都在 `events.json` 中维护。
