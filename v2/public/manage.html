@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>赛事管理 · 科创赛事中心</title><link rel="stylesheet" href="/style.css"></head><body>
+<header class="top"><div class="shell nav"><a class="brand" href="/"><span class="mark">✳</span><span>科创赛事中心<small>本地赛事管理</small></span></a><a class="outline" href="/">返回赛事大厅</a></div></header>
+<main class="shell"><section class="section"><div class="kicker">MANAGEMENT</div><h2>赛事管理</h2><p class="muted">管理本机数据库中的赛事、赛程与来源记录。</p>
+<div class="panel"><label>操作人员 <input id="actor" placeholder="填写姓名"></label><div class="actions"><button id="new" class="primary">新增赛事</button><a class="outline" href="/api/manage/template">下载 Excel 模板</a><a class="outline" href="/api/manage/export">导出 Excel</a><label class="outline">上传 Excel 预览<input id="excel" type="file" accept=".xlsx" hidden></label></div><div id="message" role="status"></div></div>
+<div id="preview" class="panel hidden"></div><div id="editor" class="panel hidden"><h3 id="editTitle">新增赛事</h3><form id="editForm"><div id="fields" class="form-grid"></div><div class="actions"><button class="primary">保存草稿 / 修改</button><button type="button" class="outline" id="cancel">关闭</button></div></form></div>
+<section class="section"><h3>赛事记录</h3><div id="records"></div></section><div id="history" class="panel hidden"></div></section></main>
+<script src="/manage.js"></script></body></html>

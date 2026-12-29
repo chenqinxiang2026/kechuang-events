@@ -1,0 +1,4 @@
+v2/data/
+v2/node_modules/
+node_modules/
+.env

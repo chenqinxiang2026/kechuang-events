@@ -1,0 +1,20 @@
+{
+  "name": "kechuang-events",
+  "version": "2.0.0",
+  "description": "科创部门赛事信息网页：展示赛事安排、报名时间、比赛日程与通知公告，方便同学们提前规划、准时参赛。",
+  "main": "server.cjs",
+  "scripts": {
+    "init": "node init.cjs",
+    "pages": "node init.cjs && node build-pages.cjs",
+    "prestart": "node init.cjs",
+    "start": "node server.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  }
+}
