@@ -6,7 +6,7 @@ const { notifyUser } = require('./notify.cjs');
 const { destroyUserSessions } = require('./auth.cjs');
 
 const APPLYABLE_ROLES = ['teacher', 'college_admin', 'center_staff', 'center_director', 'super_admin'];
-const ROLE_LABEL = { student: '学生', teacher: '指导教师', college_admin: '学院赛事管理员', center_staff: '赛事中心工作人员', center_director: '赛事中心负责人', super_admin: '超级管理员' };
+const ROLE_LABEL = { student: '学生', teacher: '指导教师', college_staff: '学院普通工作人员', college_admin: '学院赛事管理员', college_leader: '学院负责人', center_staff: '赛事中心工作人员', center_director: '赛事中心负责人', super_admin: '超级管理员' };
 
 /* ---------------- 个人资料 ---------------- */
 function getProfile(userId) {
@@ -30,10 +30,14 @@ function updateProfile(user, input, ip = '') {
   if (next.phone && !/^[0-9+\-\s]{6,20}$/.test(next.phone)) throw U.bad('联系电话格式不正确');
   const identityChanged = next.student_no !== (cur.student_no || '') || next.college !== (cur.college || '') || next.major !== (cur.major || '');
   const verifyStatus = identityChanged ? '待核验' : (cur.verify_status || '待核验');
+  // V5：个人资料中的学院名称自动关联组织架构里的学院（仅同校内匹配）
+  const collegeRow = next.college ? db.prepare('SELECT id FROM colleges WHERE school_id=? AND name=?').get(user.school_id || 1, next.college.trim()) : null;
+  const collegeId = collegeRow ? collegeRow.id : null;
   tx(() => {
-    db.prepare(`UPDATE user_profiles SET student_no=?, college=?, major=?, class_name=?, grade=?, title=?, phone=?, bio=?, verify_status=?,
+    db.prepare(`UPDATE user_profiles SET student_no=?, college=?, college_id=?, major=?, class_name=?, grade=?, title=?, phone=?, bio=?, verify_status=?,
         verified_by=CASE WHEN ? THEN NULL ELSE verified_by END, verified_at=CASE WHEN ? THEN NULL ELSE verified_at END, updated_at=datetime('now') WHERE user_id=?`)
-      .run(next.student_no, next.college, next.major, next.class_name, next.grade, next.title, next.phone, next.bio, verifyStatus, identityChanged ? 1 : 0, identityChanged ? 1 : 0, user.id);
+      .run(next.student_no, next.college, collegeId, next.major, next.class_name, next.grade, next.title, next.phone, next.bio, verifyStatus, identityChanged ? 1 : 0, identityChanged ? 1 : 0, user.id);
+    if (collegeId) db.prepare('UPDATE awards SET college_id=? WHERE user_id=?').run(collegeId, user.id);
     if (name) db.prepare("UPDATE users SET name=?, updated_at=datetime('now') WHERE id=?").run(name, user.id);
     writeAudit({ actor: user, action: 'profile_updated', targetType: 'user', targetId: user.id, detail: identityChanged ? '学号/学院/专业变更，核验状态重置为待核验' : '更新个人资料', ip });
   });
@@ -109,6 +113,24 @@ function reviewRoleRequest(user, requestId, input, ip = '') {
   tx(() => {
     db.prepare('UPDATE user_roles SET status=?, reviewed_by=?, reviewed_at=?, review_note=?, scope_college=? WHERE id=?')
       .run(action === 'approve' ? 'approved' : 'rejected', user.id, now(), note || null, scopeCollege, req.id);
+    // V5：学院赛事管理员同步写入 role_assignments 与 organization_members，接入学院工作台与分级权限
+    if (action === 'approve' && scopeCollege) {
+      const stu = db.prepare('SELECT school_id FROM users WHERE id=?').get(req.user_id) || {};
+      const sid = stu.school_id || user.school_id || 1;
+      let col = db.prepare('SELECT * FROM colleges WHERE school_id=? AND name=?').get(sid, scopeCollege);
+      if (!col) {
+        let code = ''; for (let i = 1; i < 1000; i++) { code = 'C' + String(i).padStart(3, '0'); if (!db.prepare('SELECT id FROM colleges WHERE school_id=? AND code=?').get(sid, code)) break; }
+        const info = db.prepare("INSERT INTO colleges(school_id,code,name,status) VALUES (?,?,?,'active')").run(sid, code, scopeCollege);
+        col = db.prepare('SELECT * FROM colleges WHERE id=?').get(Number(info.lastInsertRowid));
+      }
+      const oldRa = db.prepare('SELECT id FROM role_assignments WHERE user_id=? AND role_code=? AND college_id=?').get(req.user_id, req.role_code, col.id);
+      if (oldRa) db.prepare("UPDATE role_assignments SET status='active', granted_by=?, granted_at=datetime('now') WHERE id=?").run(user.id, oldRa.id);
+      else db.prepare("INSERT INTO role_assignments(school_id,user_id,role_code,scope_type,college_id,status,granted_by,note) VALUES (?,?,?,'college',?,'active',?,'角色申请审批绑定')").run(sid, req.user_id, req.role_code, col.id, user.id);
+      if (!db.prepare("SELECT id FROM organization_members WHERE college_id=? AND user_id=? AND member_type='admin' AND status='active'").get(col.id, req.user_id)) {
+        db.prepare("INSERT INTO organization_members(school_id,college_id,user_id,member_type,title,status,created_by) VALUES (?,?,?,'admin','角色申请审批绑定','active',?)").run(sid, col.id, req.user_id, user.id);
+      }
+      db.prepare('UPDATE user_profiles SET college_id=coalesce(college_id, ?) WHERE user_id=?').run(col.id, req.user_id);
+    }
     writeAudit({ actor: user, action: 'role_' + action, targetType: 'user_role', targetId: req.user_id + ':' + req.role_code, oldState: 'pending', newState: action === 'approve' ? 'approved' : 'rejected', detail: (note || '') + (scopeCollege ? ` 绑定学院:${scopeCollege}` : ''), ip });
   });
   notifyUser(req.user_id, {
@@ -124,7 +146,7 @@ function reviewRoleRequest(user, requestId, input, ip = '') {
 function listUsers(user, params = {}) {
   if (!user.permissions.includes('user.manage')) throw U.forbidden('没有用户管理权限');
   const q = params.get ? params : new URLSearchParams(params);
-  const where = ['1=1'], args = [];
+  const where = ['u.school_id=?'], args = [user.school_id || 1];
   if (q.get('q')) { const kw = '%' + q.get('q').trim() + '%'; where.push('(u.name LIKE ? OR u.email LIKE ? OR p.student_no LIKE ?)'); args.push(kw, kw, kw); }
   if (q.get('status')) { where.push('u.status=?'); args.push(q.get('status')); }
   if (q.get('role')) { where.push("EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND ur.status='approved' AND r.code=?)"); args.push(q.get('role')); }

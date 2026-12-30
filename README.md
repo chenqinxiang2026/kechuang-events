@@ -1,15 +1,18 @@
-# 科创赛事中心 V3.0（v3/，本机 Node 服务 + SQLite）
+# 科创赛事中心 V5.0（v3/，本机 Node 服务 + SQLite）
 
-在 V2.0 基础上升级为完整赛事服务平台：六种角色账户、邮箱验证码注册/登录、学生个人中心、站内报名与官网报名登记、团队与指导教师、报名审核（真实写库）、消息通知（站内 + 邮件）、管理后台与审计。V3 代码全部位于 `v3/`，不改动根 `emblem.webp`、`events.json` 与 V2.0 既有文件；数据库与 SMTP 密钥不入库。
+在 V2.0 静态门户与 V3.0 账户/报名/审核平台基础上增量升级为 **V5.0 多学院协同管理、赛事中心总控后台、数据统计与运营管理系统**：8 类角色 43 项分级权限（含按学校微调策略）、学校/学院四级组织与多租户、学院工作台与学院赛事提交审核发布工作流、公告中心（全校/学院/角色/用户群体 + 定时/置顶/附件/已读）、获奖双阶段认证（学院初审 + 学校终审）、数据中心与 6 类 CSV 报表、赛事运营中心、不可篡改审计、系统设置与在线备份。
+
+> 说明：仓库中没有 V4.0 代码（远端 `main` 仍为 V2，`feature/v3.0` 为 V3），V5.0 直接在 V3.0 上增量开发；V4 的 AI 能力未合入，V5 仅在系统设置保留 `ai_config` 接入元数据与 `AI_API_KEY` 环境变量标记，不调用真实大模型。详见 `v3/docs/V5.0完成报告.md`。
 
 ```bash
-node v2/init.cjs          # 首次：用 events.json 的 v2 快照初始化共享数据库（已有库可跳过）
-cd v3 && npm install && npm start   # 默认 http://127.0.0.1:3100 ，工作台 /space
+node v2/init.cjs          # 首次（或 v3 首次启动会自动初始化）：用 events.json 的 v2 快照初始化共享数据库
+cd v3 && npm install && npm start   # 默认 http://127.0.0.1:3100 ，工作台 /space （学院工作台 #/college、总控驾驶舱 #/cockpit）
+cd v3 && npm test         # 60 项测试（V3 30 + V5 30）全部通过
 ```
 
-SMTP 配置（`.env`）、首个超级管理员（`node server/grant.cjs <邮箱> super_admin`）、测试（`npm test`）、各中心入口与全部交付文档见 [v3/README.md](v3/README.md) 与 `v3/docs/`。
+V3.0 全部功能保留（六角色扩展为八角色、21 权限扩展为 43 权限）；V5.0 新增接口、迁移与页面见 `v3/docs/V5.0 API清单.md`、`V5.0数据库迁移记录.md`、`V5.0部署与访问地址.md`。SMTP 配置（`.env`）、首个超级管理员（`node server/grant.cjs <邮箱> super_admin`）见 [v3/README.md](v3/README.md) 与 `v3/docs/`。
 
-> 注意：V3 需要 Node 服务才能运行，GitHub Pages 只能展示静态页面，下面 V2.0 静态门户继续在原地址展示不变。
+> 注意：V5/V3 需要 Node 服务才能运行，GitHub Pages 只能展示静态页面，下面 V2.0 静态门户继续在原地址展示不变；数据库、上传与备份文件、`.env` 密钥均不入库；根 `emblem.webp`、`events.json` 与 `v2/` 未改动。
 
 ---
 

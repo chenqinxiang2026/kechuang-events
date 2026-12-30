@@ -1110,9 +1110,11 @@ test('30 数据库：18+ 业务表齐全、外键/唯一约束/索引/迁移记�
   assert.deepEqual(idx.sort(), ['uq_reg_event_team', 'uq_reg_event_user']);
   // 迁移记录
   assert.ok(db.prepare('SELECT * FROM schema_migrations WHERE version=3').get());
-  // 角色权限种子完整
-  assert.equal(db.prepare('SELECT count(*) n FROM roles').get().n, 6);
-  assert.equal(db.prepare('SELECT count(*) n FROM permissions').get().n, 21);
+  // 角色权限种子完整（V5.0 在 V3.0 六角色/21 权限基础上扩展为 8 角色 / 43 权限，下同）
+  const roleCount = db.prepare('SELECT count(*) n FROM roles').get().n;
+  const permCount = db.prepare('SELECT count(*) n FROM permissions').get().n;
+  assert.equal(roleCount, 8);
+  assert.equal(permCount, 43);
   const superPerms = db.prepare("SELECT count(*) n FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE r.code='super_admin'").get().n;
-  assert.equal(superPerms, 21);
+  assert.equal(superPerms, permCount);
 });

@@ -35,26 +35,45 @@ function hashCode(email, purpose, code) {
 function loadUserRoles(userId) {
   return db.prepare(`SELECT r.id, r.code, r.name, ur.status, ur.scope_college FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? ORDER BY r.id`).all(userId);
 }
-function loadPermissions(roleCodes) {
+function loadPermissions(roleCodes, schoolId = 1) {
   if (!roleCodes.length) return [];
   const marks = roleCodes.map(() => '?').join(',');
-  return db.prepare(`SELECT DISTINCT p.code FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.code IN (${marks}) ORDER BY p.code`).all(...roleCodes).map(x => x.code);
+  const base = new Set(db.prepare(`SELECT DISTINCT p.code FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.code IN (${marks}) ORDER BY p.code`).all(...roleCodes).map(x => x.code));
+  // V5：按学校生效的权限策略（allow 增补 / deny 收回）；超级管理员始终拥有全部权限，避免被误配置锁死
+  if (!roleCodes.includes('super_admin')) {
+    const policies = db.prepare(`SELECT role_code, permission_code, effect FROM permission_policies WHERE school_id=? AND role_code IN (${marks})`).all(schoolId, ...roleCodes);
+    for (const p of policies) { if (p.effect === 'deny') base.delete(p.permission_code); else base.add(p.permission_code); }
+  }
+  return [...base].sort();
 }
 function getAuthUser(userId) {
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(userId);
   if (!u) return null;
   const allRoles = loadUserRoles(u.id);
-  const roles = allRoles.filter(r => r.status === 'approved').map(r => r.code);
-  const roleNames = allRoles.filter(r => r.status === 'approved').map(r => r.name);
+  // V5 分级角色分配（role_assignments）：支持同一角色绑定到多个学院或学校级
+  const assignments = db.prepare(`SELECT ra.id, ra.role_code, ra.scope_type, ra.college_id, c.name college_name, c.code college_code
+    FROM role_assignments ra LEFT JOIN colleges c ON c.id=ra.college_id WHERE ra.user_id=? AND ra.status='active' ORDER BY ra.id`).all(u.id);
+  const catalog = db.prepare('SELECT code, name FROM roles ORDER BY id').all();
+  const nameOf = Object.fromEntries(catalog.map(r => [r.code, r.name]));
+  const approvedLegacy = allRoles.filter(r => r.status === 'approved');
+  const roleSet = new Set([...approvedLegacy.map(r => r.code), ...assignments.map(a => a.role_code)]);
+  const roles = C.ROLE_PRIORITY.filter(c => roleSet.has(c)).concat([...roleSet].filter(c => !C.ROLE_PRIORITY.includes(c)));
+  const roleNames = roles.map(c => nameOf[c] || c);
   const pendingRoles = allRoles.filter(r => r.status === 'pending').map(r => r.code);
-  // 学院赛事管理员的数据范围以审核通过时绑定的学院为准，之后本人修改资料中的学院不会扩大权限
-  const collegeScopes = allRoles.filter(r => r.status === 'approved' && r.code === 'college_admin' && r.scope_college).map(r => r.scope_college);
+  // 学院数据范围：审核通过时绑定的学院（V3 user_roles.scope_college 与 V5 role_assignments.college_id 合并）
+  const collegeScopes = [...new Set([
+    ...approvedLegacy.filter(r => r.scope_college).map(r => r.scope_college),
+    ...assignments.filter(a => a.college_id && a.college_name).map(a => a.college_name)
+  ])];
+  const collegeIds = [...new Set(assignments.filter(a => a.college_id).map(a => a.college_id))];
   const profile = db.prepare('SELECT * FROM user_profiles WHERE user_id=?').get(u.id) || null;
+  const school = db.prepare('SELECT id, code, name, short_name, status, is_default FROM schools WHERE id=?').get(u.school_id || 1) || null;
   return {
-    id: u.id, email: u.email, name: u.name, status: u.status,
+    id: u.id, email: u.email, name: u.name, status: u.status, school_id: u.school_id || 1, school,
     email_verified_at: u.email_verified_at, created_at: u.created_at,
-    roles, roleNames, pendingRoles, permissions: loadPermissions(roles), profile, collegeScopes,
-    _primaryRole: roles.includes('super_admin') ? 'super_admin' : (roles.includes('center_director') ? 'center_director' : (roles.includes('center_staff') ? 'center_staff' : (roles.includes('college_admin') ? 'college_admin' : (roles.includes('teacher') ? 'teacher' : 'student'))))
+    roles, roleNames, pendingRoles, permissions: loadPermissions(roles, u.school_id || 1), profile,
+    collegeScopes, collegeIds, assignments,
+    _primaryRole: C.ROLE_PRIORITY.find(c => roleSet.has(c)) || 'student'
   };
 }
 function hasPerm(user, perm) { return Boolean(user && user.permissions.includes(perm)); }

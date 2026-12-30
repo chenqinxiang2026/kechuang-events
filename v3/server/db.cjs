@@ -328,6 +328,404 @@ if (!seed.n) {
 }
 db.prepare("INSERT OR IGNORE INTO schema_migrations(version,name) VALUES (3,'v3.0-accounts-registration')").run();
 
+/* =====================================================================
+ * V5.0 增量迁移：学校组织架构、分级 RBAC、学院独立空间、赛事审核工作流、
+ * 公告中心、获奖双阶段审核、统计快照、审计增强与多租户（school_id）隔离
+ * 只追加表/列与兼容性回填，不删除任何 V2.0 / V3.0 既有表与数据
+ * ===================================================================== */
+function v5HasColumn(table, col) {
+  try { return db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col); } catch { return false; }
+}
+function v5AddColumn(table, col, ddl) {
+  if (!v5HasColumn(table, col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+}
+
+// ---- 既有表增量列（多租户、学院归属、获奖双阶段）----
+v5AddColumn('users', 'school_id', 'INTEGER NOT NULL DEFAULT 1');
+v5AddColumn('user_profiles', 'school_id', 'INTEGER NOT NULL DEFAULT 1');
+v5AddColumn('user_profiles', 'college_id', 'INTEGER');
+v5AddColumn('teams', 'school_id', 'INTEGER NOT NULL DEFAULT 1');
+v5AddColumn('teams', 'college_id', 'INTEGER');
+v5AddColumn('competition_registrations', 'school_id', 'INTEGER NOT NULL DEFAULT 1');
+v5AddColumn('audit_logs', 'school_id', 'INTEGER NOT NULL DEFAULT 1');
+v5AddColumn('audit_logs', 'actor_college', 'TEXT');
+v5AddColumn('audit_logs', 'module', 'TEXT');
+v5AddColumn('audit_logs', 'result', "TEXT NOT NULL DEFAULT 'success'");
+const awardsHadOfficial = v5HasColumn('awards', 'official_status');
+v5AddColumn('awards', 'school_id', 'INTEGER NOT NULL DEFAULT 1');
+v5AddColumn('awards', 'college_id', 'INTEGER');
+v5AddColumn('awards', 'award_time', 'TEXT');
+v5AddColumn('awards', 'teacher_names', 'TEXT');
+v5AddColumn('awards', 'college_verified_by', 'INTEGER');
+v5AddColumn('awards', 'college_verified_at', 'TEXT');
+v5AddColumn('awards', 'school_verified_by', 'INTEGER');
+v5AddColumn('awards', 'school_verified_at', 'TEXT');
+v5AddColumn('awards', 'official_status', "TEXT NOT NULL DEFAULT 'self_reported'");
+
+// ---- 新表 ----
+db.exec(`
+-- 多租户：学校（租户）
+CREATE TABLE IF NOT EXISTS schools(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  short_name TEXT,
+  region TEXT,
+  contact_email TEXT,
+  contact_phone TEXT,
+  intro TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 二级学院
+CREATE TABLE IF NOT EXISTS colleges(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  short_name TEXT,
+  intro TEXT,
+  leader_name TEXT,
+  contact_email TEXT,
+  contact_phone TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(school_id, code),
+  UNIQUE(school_id, name)
+);
+
+-- 专业
+CREATE TABLE IF NOT EXISTS majors(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  college_id INTEGER NOT NULL REFERENCES colleges(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  intro TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(college_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_majors_college ON majors(college_id);
+
+-- 班级
+CREATE TABLE IF NOT EXISTS classes(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  college_id INTEGER NOT NULL REFERENCES colleges(id) ON DELETE CASCADE,
+  major_id INTEGER REFERENCES majors(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  grade TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(major_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_classes_college ON classes(college_id);
+
+-- 学院成员（负责人 / 管理员 / 普通工作人员）
+CREATE TABLE IF NOT EXISTS organization_members(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  college_id INTEGER NOT NULL REFERENCES colleges(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  member_type TEXT NOT NULL CHECK(member_type IN ('leader','admin','staff')),
+  title TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','removed')),
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_org_members_college ON organization_members(college_id, member_type, status);
+CREATE INDEX IF NOT EXISTS idx_org_members_user ON organization_members(user_id, status);
+
+-- 角色分配（V5 分级 RBAC：角色 + 学校级/学院级数据范围）
+CREATE TABLE IF NOT EXISTS role_assignments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role_code TEXT NOT NULL,
+  scope_type TEXT NOT NULL DEFAULT 'college' CHECK(scope_type IN ('school','college')),
+  college_id INTEGER REFERENCES colleges(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','revoked')),
+  granted_by INTEGER REFERENCES users(id),
+  granted_at TEXT NOT NULL DEFAULT (datetime('now')),
+  revoked_by INTEGER REFERENCES users(id),
+  revoked_at TEXT,
+  note TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_role_assign_college ON role_assignments(user_id, role_code, college_id) WHERE college_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_role_assign_school ON role_assignments(user_id, role_code) WHERE college_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_role_assign_user ON role_assignments(user_id, status);
+
+-- 权限策略（在默认角色权限基础上按学校做 allow/deny 覆盖）
+CREATE TABLE IF NOT EXISTS permission_policies(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL DEFAULT 1,
+  role_code TEXT NOT NULL,
+  permission_code TEXT NOT NULL,
+  effect TEXT NOT NULL CHECK(effect IN ('allow','deny')),
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(school_id, role_code, permission_code)
+);
+
+-- 赛事运营与多租户归属（每个赛事至多一条）
+CREATE TABLE IF NOT EXISTS event_operations(
+  event_id INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+  school_id INTEGER NOT NULL DEFAULT 1,
+  college_id INTEGER REFERENCES colleges(id),
+  ownership TEXT NOT NULL DEFAULT 'school' CHECK(ownership IN ('national','school','college')),
+  visibility TEXT NOT NULL DEFAULT 'school' CHECK(visibility IN ('public','school','college')),
+  source_submission_id INTEGER,
+  recommend_level INTEGER NOT NULL DEFAULT 0,
+  is_key INTEGER NOT NULL DEFAULT 0,
+  is_recommended INTEGER NOT NULL DEFAULT 0,
+  homepage_featured INTEGER NOT NULL DEFAULT 0,
+  hot_tag TEXT,
+  sort_weight INTEGER NOT NULL DEFAULT 0,
+  display_start TEXT,
+  display_end TEXT,
+  display_scope TEXT NOT NULL DEFAULT 'all',
+  ops_note TEXT,
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_event_ops_school ON event_operations(school_id, ownership, visibility);
+
+-- 学院赛事提交（审核工作流主表）
+CREATE TABLE IF NOT EXISTS college_competition_submissions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL DEFAULT 1,
+  college_id INTEGER NOT NULL REFERENCES colleges(id),
+  type TEXT NOT NULL CHECK(type IN ('college_internal','college_hosted','school_level_apply','national_recommend')),
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','submitted','under_review','approved','returned','scheduled','published','withdrawn','archived')),
+  version_no INTEGER NOT NULL DEFAULT 1,
+  title TEXT NOT NULL,
+  category TEXT,
+  level TEXT,
+  scope TEXT,
+  organizer TEXT,
+  host TEXT,
+  intro TEXT,
+  description TEXT,
+  audience TEXT,
+  requirements TEXT,
+  registration_method TEXT,
+  registration_url TEXT,
+  notice_url TEXT,
+  signup_start TEXT,
+  signup_end TEXT,
+  preliminary TEXT,
+  final TEXT,
+  place TEXT,
+  team_rule TEXT,
+  contact TEXT,
+  attachment_name TEXT,
+  attachment_stored TEXT,
+  display_scope TEXT NOT NULL DEFAULT 'college' CHECK(display_scope IN ('college','school','public')),
+  publish_at TEXT,
+  published_event_id INTEGER REFERENCES events(id),
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  submitted_by INTEGER REFERENCES users(id),
+  submitted_at TEXT,
+  reviewed_by INTEGER REFERENCES users(id),
+  reviewed_at TEXT,
+  review_note TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_submissions_college ON college_competition_submissions(college_id, status);
+CREATE INDEX IF NOT EXISTS idx_submissions_school ON college_competition_submissions(school_id, status);
+
+-- 赛事审核记录（只追加，不覆盖）
+CREATE TABLE IF NOT EXISTS competition_review_records(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  submission_id INTEGER NOT NULL REFERENCES college_competition_submissions(id) ON DELETE CASCADE,
+  school_id INTEGER NOT NULL DEFAULT 1,
+  college_id INTEGER,
+  action TEXT NOT NULL,
+  from_status TEXT,
+  to_status TEXT,
+  reviewer_user_id INTEGER REFERENCES users(id),
+  reviewer_role TEXT,
+  note TEXT,
+  snapshot_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_review_records_sub ON competition_review_records(submission_id, id);
+
+-- 赛事提交版本快照（每次提交/重新提交保留一版）
+CREATE TABLE IF NOT EXISTS competition_versions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  submission_id INTEGER NOT NULL REFERENCES college_competition_submissions(id) ON DELETE CASCADE,
+  version_no INTEGER NOT NULL,
+  data_json TEXT NOT NULL,
+  note TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_versions_sub ON competition_versions(submission_id, version_no);
+
+-- 公告
+CREATE TABLE IF NOT EXISTS announcements(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL DEFAULT 1,
+  college_id INTEGER REFERENCES colleges(id),
+  title TEXT NOT NULL,
+  summary TEXT,
+  content TEXT NOT NULL,
+  category TEXT NOT NULL,
+  visibility TEXT NOT NULL DEFAULT 'school_public' CHECK(visibility IN ('school_public','college','role','user_group')),
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','scheduled','published','withdrawn')),
+  is_pinned INTEGER NOT NULL DEFAULT 0,
+  publish_at TEXT,
+  published_at TEXT,
+  withdrawn_at TEXT,
+  attachment_name TEXT,
+  attachment_stored TEXT,
+  author_user_id INTEGER NOT NULL REFERENCES users(id),
+  author_role TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ann_school ON announcements(school_id, status, is_pinned, published_at);
+
+CREATE TABLE IF NOT EXISTS announcement_targets(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  announcement_id INTEGER NOT NULL REFERENCES announcements(id) ON DELETE CASCADE,
+  target_type TEXT NOT NULL CHECK(target_type IN ('college','role','grade','major','user')),
+  target_value TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ann_targets_ann ON announcement_targets(announcement_id);
+
+CREATE TABLE IF NOT EXISTS announcement_reads(
+  announcement_id INTEGER NOT NULL REFERENCES announcements(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  read_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(announcement_id, user_id)
+);
+
+-- 获奖审核记录（学院初审 / 学校终审）
+CREATE TABLE IF NOT EXISTS award_review_records(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  award_id INTEGER NOT NULL REFERENCES awards(id) ON DELETE CASCADE,
+  school_id INTEGER NOT NULL DEFAULT 1,
+  stage TEXT NOT NULL CHECK(stage IN ('college','school')),
+  reviewer_user_id INTEGER REFERENCES users(id),
+  action TEXT NOT NULL CHECK(action IN ('approve','reject','return')),
+  note TEXT,
+  from_status TEXT,
+  to_status TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_award_review_award ON award_review_records(award_id, id);
+
+-- 统计快照
+CREATE TABLE IF NOT EXISTS analytics_snapshots(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL DEFAULT 1,
+  snapshot_date TEXT NOT NULL,
+  period TEXT NOT NULL DEFAULT 'day',
+  payload_json TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(school_id, snapshot_date, period)
+);
+
+-- 学校级设置（JSON 值）
+CREATE TABLE IF NOT EXISTS tenant_settings(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  setting_key TEXT NOT NULL,
+  setting_value TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(school_id, setting_key)
+);
+`);
+
+// V5 获奖统一视图：既有 awards 表为唯一事实来源，视图补充学校/学院/官方认证字段
+db.exec(`
+DROP VIEW IF EXISTS award_records;
+CREATE VIEW award_records AS
+SELECT a.id, a.school_id, a.college_id, a.user_id, a.event_id, a.title, a.award_level, a.award_name, a.award_time, a.teacher_names,
+       a.certificate_name, a.source, a.status, a.official_status, a.verified_by, a.verified_at,
+       a.college_verified_by, a.college_verified_at, a.school_verified_by, a.school_verified_at, a.remark, a.created_at
+FROM awards a;
+`);
+
+// 审计日志只允许追加：禁止修改与删除（含误操作与越权 SQL）
+db.exec(`
+CREATE TRIGGER IF NOT EXISTS trg_audit_logs_no_update BEFORE UPDATE ON audit_logs
+BEGIN SELECT RAISE(ABORT, '审计日志不可修改'); END;
+CREATE TRIGGER IF NOT EXISTS trg_audit_logs_no_delete BEFORE DELETE ON audit_logs
+BEGIN SELECT RAISE(ABORT, '审计日志不可删除'); END;
+`);
+
+// ---- 默认学校（租户）种子：唯一默认学校为广东科技学院，其它学校只能由超级管理员显式创建 ----
+let defaultSchool = db.prepare('SELECT * FROM schools WHERE is_default=1 ORDER BY id LIMIT 1').get();
+if (!defaultSchool) {
+  db.prepare("INSERT INTO schools(code,name,short_name,region,contact_phone,status,is_default) VALUES ('GDUST','广东科技学院','广科','广东省东莞市','13536836192','active',1)").run();
+  defaultSchool = db.prepare('SELECT * FROM schools WHERE is_default=1 ORDER BY id LIMIT 1').get();
+}
+// 兼容：历史数据未带 school_id 或指向不存在的学校时归入默认学校
+db.prepare('UPDATE users SET school_id=? WHERE school_id IS NULL OR school_id NOT IN (SELECT id FROM schools)').run(defaultSchool.id);
+db.prepare('UPDATE user_profiles SET school_id=(SELECT school_id FROM users WHERE users.id=user_profiles.user_id) WHERE school_id IS NULL OR school_id=1').run();
+db.prepare('UPDATE teams SET school_id=(SELECT school_id FROM users WHERE users.id=teams.captain_user_id) WHERE school_id IS NULL OR school_id=1').run();
+db.prepare('UPDATE competition_registrations SET school_id=(SELECT school_id FROM users WHERE users.id=competition_registrations.user_id) WHERE school_id IS NULL OR school_id=1').run();
+
+// ---- RBAC 增量同步：角色/权限目录以 constants.cjs 为准（只增改、不删除角色与权限记录）----
+(function syncRbac() {
+  const upRole = db.prepare('INSERT INTO roles(code,name,description) VALUES (?,?,?) ON CONFLICT(code) DO UPDATE SET name=excluded.name, description=excluded.description');
+  const upPerm = db.prepare('INSERT INTO permissions(code,name) VALUES (?,?) ON CONFLICT(code) DO UPDATE SET name=excluded.name');
+  db.exec('BEGIN');
+  try {
+    for (const p of PERMISSIONS) upPerm.run(p[0], p[1]);
+    for (const r of ROLES) upRole.run(r.code, r.name, r.description);
+    const roleId = Object.fromEntries(db.prepare('SELECT id,code FROM roles').all().map(r => [r.code, r.id]));
+    const permId = Object.fromEntries(db.prepare('SELECT id,code FROM permissions').all().map(p => [p.code, p.id]));
+    const insRP = db.prepare('INSERT OR IGNORE INTO role_permissions(role_id,permission_id) VALUES (?,?)');
+    const delRP = db.prepare('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?');
+    for (const [code, perms] of Object.entries(ROLE_PERMISSIONS)) {
+      const cur = db.prepare('SELECT p.code FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=?').all(roleId[code]).map(x => x.code);
+      for (const c of cur) if (!perms.includes(c)) delRP.run(roleId[code], permId[c]);
+      for (const c of perms) insRP.run(roleId[code], permId[c]);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+})();
+
+// ---- 兼容回填：用户学院 -> college_id；获奖 -> school_id/college_id/official_status ----
+db.exec(`
+UPDATE user_profiles SET college_id=(SELECT c.id FROM colleges c WHERE c.school_id=user_profiles.school_id AND c.name=trim(user_profiles.college))
+  WHERE college_id IS NULL AND trim(coalesce(college,''))<>'';
+UPDATE awards SET school_id=(SELECT school_id FROM users WHERE users.id=awards.user_id) WHERE school_id IS NULL OR school_id=1;
+UPDATE awards SET college_id=(SELECT college_id FROM user_profiles WHERE user_profiles.user_id=awards.user_id) WHERE college_id IS NULL;
+`);
+if (!awardsHadOfficial) {
+  // 旧数据兼容：V3 自填 -> self_reported；已核验按核验人角色归入学院审核或学校认证；未通过 -> rejected
+  db.exec(`
+UPDATE awards SET official_status = CASE
+  WHEN status='rejected' THEN 'rejected'
+  WHEN status='verified' AND verified_by IN (
+    SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+    WHERE ur.status='approved' AND r.code IN ('center_staff','center_director','super_admin')
+  ) THEN 'school_approved'
+  WHEN status='verified' THEN 'college_approved'
+  ELSE 'self_reported' END
+WHERE official_status='self_reported';
+`);
+}
+
+db.prepare("INSERT OR IGNORE INTO schema_migrations(version,name) VALUES (5,'v5.0-org-rbac-multitenant-governance')").run();
+
 // 通用事务封装
 function tx(fn) {
   db.exec('BEGIN IMMEDIATE');

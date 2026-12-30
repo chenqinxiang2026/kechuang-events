@@ -17,6 +17,14 @@ const AD = require('./admin.cjs');
 const NT = require('./notify.cjs');
 const ST = require('./storage.cjs');
 const { writeAudit, listAudit } = require('./audit.cjs');
+const ORG = require('./org.cjs');
+const OPS = require('./ops.cjs');
+const SUB = require('./submissions.cjs');
+const AN = require('./announcements.cjs');
+const AW5 = require('./awards5.cjs');
+const CK = require('./cockpit.cjs');
+const ANA = require('./analytics.cjs');
+const SET = require('./settings.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const REPO = path.resolve(ROOT, '..');
@@ -99,9 +107,9 @@ route('POST', '/api/auth/change-password', async (ctx) => auth.changePassword(ct
 route('POST', '/api/auth/change-email', async (ctx) => auth.changeEmail(ctx.user, { ...ctx.body, ip: ctx.ip }), A);
 
 /* ===== 公开信息 ===== */
-route('GET', '/api/meta', async () => ({ categories: v2.categories, levels: ['国家级', '国际', '省级', '校级', '院级', '其他'], scopes: v2.scopes, ...siteInfo() }));
-route('GET', '/api/events', async (ctx) => EV.listPublicEvents(ctx.query));
-route('GET', '/api/events/:id', async (ctx) => EV.getPublicEvent(ctx.params.id));
+route('GET', '/api/meta', async () => ({ categories: v2.categories, levels: ['国家级', '国际', '省级', '校级', '院级', '其他'], scopes: v2.scopes, version: '5.0.0', ...siteInfo() }));
+route('GET', '/api/events', async (ctx) => EV.listPublicEvents(ctx.query, ctx.user), { optionalAuth: true });
+route('GET', '/api/events/:id', async (ctx) => EV.getPublicEvent(ctx.params.id, ctx.user), { optionalAuth: true });
 
 /* ===== 当前用户 ===== */
 route('GET', '/api/me', async (ctx) => {
@@ -225,7 +233,123 @@ route('GET', '/api/admin/users', async (ctx) => ({ rows: AD.listUsers(ctx.user, 
 route('POST', '/api/admin/users/:id/status', async (ctx) => AD.setUserStatus(ctx.user, ctx.params.id, ctx.body.status, ctx.ip), P('user.manage'));
 route('POST', '/api/admin/users/:id/unlock', async (ctx) => AD.unlockUser(ctx.user, ctx.params.id, ctx.ip), P('user.manage'));
 route('POST', '/api/admin/users/:id/verify-profile', async (ctx) => AD.verifyProfile(ctx.user, ctx.params.id, ctx.body.note, ctx.ip), P('user.manage'));
-route('GET', '/api/admin/audit', async (ctx) => listAudit({ action: ctx.query.get('action') || undefined, targetType: ctx.query.get('target_type') || undefined, targetId: ctx.query.get('target_id') || undefined, from: ctx.query.get('from') || undefined, to: ctx.query.get('to') || undefined, limit: ctx.query.get('limit') || 100, offset: ctx.query.get('offset') || 0 }), P('audit.view'));
+route('GET', '/api/admin/audit', async (ctx) => {
+  const dateParam = (v) => {
+    if (v === undefined || v === null || v === '') return undefined;
+    const s = String(v);
+    const dt = new Date(s + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10) !== s) throw U.bad('日期格式不正确，应为 YYYY-MM-DD');
+    return s;
+  };
+  return listAudit({
+  action: ctx.query.get('action') || undefined, targetType: ctx.query.get('target_type') || ctx.query.get('targetType') || undefined, targetId: ctx.query.get('target_id') || ctx.query.get('targetId') || undefined,
+  actorId: ctx.query.get('actor_id') || ctx.query.get('actorId') || undefined, module: ctx.query.get('module') || undefined, result: ctx.query.get('result') || undefined,
+  actorCollege: ctx.query.get('actor_college') || ctx.query.get('actorCollege') || undefined, keyword: ctx.query.get('q') || ctx.query.get('keyword') || undefined,
+  from: dateParam(ctx.query.get('from')), to: dateParam(ctx.query.get('to')), limit: ctx.query.get('limit') || 100, offset: ctx.query.get('offset') || 0,
+  schoolId: ctx.user.school_id || 1
+});
+}, P('audit.view'));
+
+/* ===== V5.0 学校组织架构与分级权限 ===== */
+route('GET', '/api/org/college-options', async (ctx) => ({ rows: ORG.collegeOptions(ctx.user) }), A);
+route('GET', '/api/org/colleges', async (ctx) => ORG.listColleges(ctx.user, ctx.query), P('org.view'));
+route('POST', '/api/org/colleges', async (ctx) => ORG.createCollege(ctx.user, ctx.body, ctx.ip), P('org.manage'));
+route('PUT', '/api/org/colleges/:id', async (ctx) => ORG.updateCollege(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('POST', '/api/org/colleges/:id/status', async (ctx) => ORG.setCollegeStatus(ctx.user, Number(ctx.params.id), ctx.body.status, ctx.ip), P('org.manage'));
+route('GET', '/api/org/colleges/:id/majors', async (ctx) => ({ rows: ORG.listMajors(ctx.user, Number(ctx.params.id)) }), A);
+route('POST', '/api/org/majors', async (ctx) => ORG.createMajor(ctx.user, ctx.body, ctx.ip), P('org.manage'));
+route('PUT', '/api/org/majors/:id', async (ctx) => ORG.updateMajor(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), P('org.manage'));
+route('GET', '/api/org/colleges/:id/classes', async (ctx) => ({ rows: ORG.listClasses(ctx.user, Number(ctx.params.id)) }), A);
+route('POST', '/api/org/classes', async (ctx) => ORG.createClass(ctx.user, ctx.body, ctx.ip), P('org.manage'));
+route('POST', '/api/org/classes/:id/status', async (ctx) => ORG.setClassStatus(ctx.user, Number(ctx.params.id), ctx.body.status, ctx.ip), P('org.manage'));
+route('GET', '/api/org/colleges/:id/members', async (ctx) => ORG.listCollegeMembers(ctx.user, Number(ctx.params.id)), A);
+route('POST', '/api/org/colleges/:id/members', async (ctx) => ORG.assignCollegeMember(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('DELETE', '/api/org/members/:id', async (ctx) => ORG.revokeCollegeMember(ctx.user, Number(ctx.params.id), ctx.ip), A);
+route('GET', '/api/org/colleges/:id/students', async (ctx) => ORG.listCollegeStudents(ctx.user, Number(ctx.params.id), ctx.query), A);
+route('POST', '/api/org/colleges/:id/students', async (ctx) => ORG.assignStudentCollege(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('GET', '/api/org/role-matrix', async (ctx) => ORG.roleMatrix(ctx.user), P('org.view'));
+route('POST', '/api/org/permission-policies', async (ctx) => ORG.setPermissionPolicy(ctx.user, ctx.body, ctx.ip), P('settings.manage'));
+route('GET', '/api/org/schools', async (ctx) => ({ rows: ORG.listSchools(ctx.user) }), A);
+route('POST', '/api/org/schools', async (ctx) => ORG.createSchool(ctx.user, ctx.body, ctx.ip), A);
+route('PUT', '/api/org/schools/:id', async (ctx) => ORG.updateSchool(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('POST', '/api/org/schools/:id/status', async (ctx) => ORG.setSchoolStatus(ctx.user, Number(ctx.params.id), ctx.body.status, ctx.ip), A);
+route('POST', '/api/org/users', async (ctx) => ORG.createUserAccount(ctx.user, ctx.body, ctx.ip), P('user.manage'));
+
+/* ===== V5.0 学院工作台与赛事提交 ===== */
+route('GET', '/api/college/workspace', async (ctx) => CK.collegeWorkspace(ctx.user, ctx.query), A);
+route('GET', '/api/college/submissions', async (ctx) => SUB.listSubmissions(ctx.user, ctx.query), A);
+route('POST', '/api/college/submissions', async (ctx) => SUB.createSubmission(ctx.user, ctx.body, ctx.ip), P('college.event.manage'));
+route('GET', '/api/college/submissions/:id', async (ctx) => SUB.getSubmission(ctx.user, ctx.params.id), A);
+route('PUT', '/api/college/submissions/:id', async (ctx) => SUB.updateSubmission(ctx.user, ctx.params.id, ctx.body, ctx.ip), A);
+route('DELETE', '/api/college/submissions/:id', async (ctx) => SUB.deleteDraft(ctx.user, ctx.params.id, ctx.ip), A);
+route('POST', '/api/college/submissions/:id/attachment', async (ctx) => {
+  const buf = await rawBody(ctx.req, ST.MAX_SIZE + 1024);
+  return SUB.uploadAttachment(ctx.user, ctx.params.id, { name: ctx.query.get('name') || '', buffer: buf }, ctx.ip);
+}, A);
+route('GET', '/api/college/submissions/:id/attachment', async (ctx) => {
+  const f = SUB.submissionFile(ctx.user, ctx.params.id);
+  ctx.file = { stored: f.stored, name: f.name, mime: f.mime };
+  return null;
+}, A);
+route('POST', '/api/college/submissions/:id/submit', async (ctx) => SUB.submitSubmission(ctx.user, ctx.params.id, ctx.body, ctx.ip), A);
+route('GET', '/api/college/awards', async (ctx) => AW5.listCollegeAwards(ctx.user, ctx.query), A);
+route('POST', '/api/college/awards/:id/review', async (ctx) => AW5.collegeReviewAward(ctx.user, ctx.params.id, ctx.body, ctx.ip), A);
+route('GET', '/api/college/awards/:id/records', async (ctx) => ({ rows: AW5.awardReviewRecords(ctx.user, ctx.params.id) }), A);
+
+/* ===== V5.0 赛事中心：学院赛事审核 / 发布 / 运营 / 驾驶舱 ===== */
+route('GET', '/api/admin/submissions', async (ctx) => SUB.listSubmissions(ctx.user, ctx.query), P('event.review'));
+route('GET', '/api/admin/submissions/:id', async (ctx) => SUB.getSubmission(ctx.user, ctx.params.id), A);
+route('POST', '/api/admin/submissions/:id/start-review', async (ctx) => SUB.startReview(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('event.review'));
+route('POST', '/api/admin/submissions/:id/approve', async (ctx) => SUB.approveSubmission(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('event.review'));
+route('POST', '/api/admin/submissions/:id/return', async (ctx) => SUB.returnSubmission(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('event.review'));
+route('POST', '/api/admin/submissions/:id/publish', async (ctx) => SUB.publishSubmission(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('event.publish'));
+route('POST', '/api/admin/submissions/:id/withdraw', async (ctx) => SUB.withdrawSubmission(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('event.publish'));
+route('POST', '/api/admin/submissions/:id/archive', async (ctx) => SUB.archiveSubmission(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('event.publish'));
+route('GET', '/api/admin/ops/events', async (ctx) => OPS.listOpsEvents(ctx.user, ctx.query), A);
+route('PUT', '/api/admin/ops/events/:id', async (ctx) => OPS.updateEventOps(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), P('event.ops'));
+route('POST', '/api/admin/ops/events/:id/publication', async (ctx) => OPS.setEventPublication(ctx.user, Number(ctx.params.id), ctx.body.action, ctx.body, ctx.ip), P('event.publish'));
+route('GET', '/api/cockpit', async (ctx) => CK.cockpit(ctx.user, ctx.query), P('center.cockpit'));
+route('GET', '/api/admin/awards', async (ctx) => AW5.listSchoolAwards(ctx.user, ctx.query), P('award.school.review'));
+route('POST', '/api/admin/awards/:id/school-review', async (ctx) => AW5.schoolReviewAward(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('award.school.review'));
+
+/* ===== V5.0 公告与内容管理中心 ===== */
+route('GET', '/api/announcements', async (ctx) => AN.listPublic(ctx.user, ctx.query), { optionalAuth: true });
+route('GET', '/api/announcements/:id', async (ctx) => AN.getPublic(ctx.user, ctx.params.id), { optionalAuth: true });
+route('POST', '/api/announcements/:id/read', async (ctx) => AN.markRead(ctx.user, ctx.params.id), P('announcement.view'));
+route('GET', '/api/announcements/:id/attachment', async (ctx) => {
+  const f = AN.attachmentFile(ctx.user, ctx.params.id);
+  ctx.file = { stored: f.stored, name: f.name, mime: f.mime };
+  return null;
+}, { optionalAuth: true });
+route('GET', '/api/admin/announcements', async (ctx) => AN.listAdmin(ctx.user, ctx.query), A);
+route('POST', '/api/admin/announcements', async (ctx) => AN.create(ctx.user, ctx.body, ctx.ip), A);
+route('GET', '/api/admin/announcements/:id', async (ctx) => AN.getAdmin(ctx.user, ctx.params.id), A);
+route('PUT', '/api/admin/announcements/:id', async (ctx) => AN.update(ctx.user, ctx.params.id, ctx.body, ctx.ip), A);
+route('POST', '/api/admin/announcements/:id/publish', async (ctx) => AN.publish(ctx.user, ctx.params.id, ctx.body, ctx.ip), A);
+route('POST', '/api/admin/announcements/:id/withdraw', async (ctx) => AN.withdraw(ctx.user, ctx.params.id, ctx.ip), A);
+route('POST', '/api/admin/announcements/:id/pin', async (ctx) => AN.setPin(ctx.user, ctx.params.id, ctx.body.pinned, ctx.ip), A);
+route('DELETE', '/api/admin/announcements/:id', async (ctx) => AN.remove(ctx.user, ctx.params.id, ctx.ip), A);
+route('POST', '/api/admin/announcements/:id/attachment', async (ctx) => {
+  const buf = await rawBody(ctx.req, ST.MAX_SIZE + 1024);
+  return AN.uploadAttachment(ctx.user, ctx.params.id, { name: ctx.query.get('name') || '', buffer: buf }, ctx.ip);
+}, A);
+
+/* ===== V5.0 数据中心 / 统计报表 / 系统设置 / 备份 ===== */
+route('GET', '/api/stats/dashboard', async (ctx) => ANA.dashboard(ctx.user, ctx.query), A);
+route('GET', '/api/stats/colleges', async (ctx) => ({ rows: ANA.byCollege(ctx.user, ctx.query) }), A);
+route('GET', '/api/stats/export', async (ctx) => {
+  const r = ANA.exportCsv(ctx.user, ctx.query, ctx.query.get('type') || 'summary');
+  return { __raw: r.csv, contentType: 'text/csv; charset=utf-8', headers: { 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(r.filename) } };
+}, A);
+route('GET', '/api/stats/snapshots', async (ctx) => ({ rows: ANA.listSnapshots(ctx.user) }), A);
+route('POST', '/api/stats/snapshots', async (ctx) => ANA.snapshot(ctx.user, ctx.body, ctx.ip), A);
+route('GET', '/api/settings', async (ctx) => SET.getSettings(ctx.user), A);
+route('PUT', '/api/settings', async (ctx) => SET.updateSettings(ctx.user, ctx.body, ctx.ip), P('settings.manage'));
+route('POST', '/api/settings/backup', async (ctx) => SET.backupNow(ctx.user, ctx.ip), P('settings.manage'));
+route('GET', '/api/settings/backups/:name', async (ctx) => {
+  const f = SET.backupFile(ctx.user, ctx.params.name);
+  return { __raw: fs.readFileSync(f.path), contentType: 'application/octet-stream', headers: { 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(f.name) } };
+}, P('settings.manage'));
 
 /* ---------------- 静态资源 ---------------- */
 const PAGES = { '/': 'index.html', '/index.html': 'index.html', '/space': 'space.html', '/space/': 'space.html', '/space.html': 'space.html' };

@@ -805,6 +805,21 @@
   const RENDERERS = { profile: renderProfile, registrations: renderRegistrations, teams: renderTeams, favorites: renderFavorites, awards: renderAwards, notifications: renderNotifications, roles: renderRoles, teacher: renderTeacher, review: renderReview, 'award-review': renderAwardReview, 'event-config': renderEventConfig, 'role-review': renderRoleReview, users: renderUsers, audit: renderAudit };
   const PERMS = { profile: 'profile.view', registrations: 'registration.apply', teams: 'team.manage', favorites: 'favorite.manage', awards: 'award.submit', notifications: 'notification.view', roles: 'role.apply', teacher: 'guidance.give', review: 'registration.review', 'award-review': 'award.verify', 'event-config': 'event.config', 'role-review': 'role.review', users: 'user.manage', audit: 'audit.view' };
 
+  /* ===== V5.0：合并 KC5 注册的学院工作台 / 赛事中心总控 / 数据中心 / 组织架构 / 系统设置页面 ===== */
+  if (window.KC5) {
+    const k5 = window.KC5;
+    for (const g of (k5.menus || [])) {
+      const exists = MENUS.find(x => x.group === g.group);
+      if (exists) exists.items.push(...g.items); else MENUS.push(g);
+    }
+    for (const [k, p] of Object.entries(k5.pages || {})) {
+      if (typeof p.render !== 'function') continue;
+      RENDERERS[k] = p.render;
+      PERMS[k] = p.perm || 'profile.view';
+      TITLES[k] = [p.title || '工作台', p.sub || ''];
+    }
+  }
+
   async function route() {
     const path = (location.hash.replace(/^#\/?/, '').split('/')[0]) || firstPath();
     const key = RENDERERS[path] ? path : firstPath();

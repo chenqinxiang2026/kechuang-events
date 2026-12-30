@@ -4,6 +4,7 @@ const U = require('./util.cjs');
 const C = require('./constants.cjs');
 const { writeAudit } = require('./audit.cjs');
 const { notifyUser } = require('./notify.cjs');
+const ops = require('./ops.cjs');
 
 function eventStatus(e) {
   const today = U.todayCN();
@@ -34,7 +35,16 @@ function parseFields(row) {
   return U.jsonParse(row.fields_json || '[]', []);
 }
 
-function listPublicEvents(params = {}) {
+function publicOps(o) {
+  return {
+    ownership: o.ownership, visibility: o.visibility, college_id: o.college_id || null,
+    recommend_level: o.recommend_level || 0, is_key: o.is_key || 0, is_recommended: o.is_recommended || 0,
+    homepage_featured: o.homepage_featured || 0, hot_tag: o.hot_tag || '', sort_weight: o.sort_weight || 0,
+    display_start: o.display_start || '', display_end: o.display_end || '', display_scope: o.display_scope || 'all'
+  };
+}
+// viewer 为 null 表示未登录访客；V5 按学校归属/学院内部范围过滤可见赛事
+function listPublicEvents(params = {}, viewer = null) {
   const q = params.get ? params : new URLSearchParams(params);
   const args = [];
   const where = ["e.publication='published'"];
@@ -45,30 +55,40 @@ function listPublicEvents(params = {}) {
   for (const [key, col] of [['category', 'c.name'], ['level', 'e.level'], ['scope', 'e.scope']]) {
     if (q.get(key)) { where.push(col + '=?'); args.push(q.get(key)); }
   }
+  const today = U.todayCN();
   let rows = db.prepare(`SELECT e.id FROM events e JOIN categories c ON c.id=e.category_id WHERE ${where.join(' AND ')} ORDER BY e.created_at DESC, e.id DESC`).all(...args)
     .map(r => v2.getEvent(r.id))
     .map(e => {
       const s = getEventSettings(e.id, e);
+      const o = ops.getEventOps(e.id);
       return {
         ...e, status: eventStatus(e),
         signup_mode: s.signup_mode, internal_open: s.signup_mode !== 'external',
         external_url: s.external_url, team_allowed: s.team_allowed, max_team_size: s.max_team_size,
-        min_team_size: s.min_team_size, allow_teacher: s.allow_teacher
+        min_team_size: s.min_team_size, allow_teacher: s.allow_teacher, ...publicOps(o), _ops: o
       };
-    });
+    })
+    .filter(e => ops.canViewEvent(e._ops, viewer))
+    .filter(e => !(e.display_start && today < e.display_start) && !(e.display_end && today > e.display_end))
+    .map(({ _ops, ...rest }) => rest);
   const status = q.get('status');
   if (status) rows = rows.filter(e => e.status === status);
   if (q.get('signup') === 'internal') rows = rows.filter(e => e.internal_open);
   if (q.get('year')) rows = rows.filter(e => (e.signup_start || e.signup_end || e.created_at || '').slice(0, 4) === q.get('year'));
+  if (q.get('featured') === '1') rows = rows.filter(e => e.homepage_featured);
+  if (q.get('recommended') === '1') rows = rows.filter(e => e.is_recommended || e.is_key || e.recommend_level > 0);
   if (q.get('sort') === 'deadline') rows.sort((a, b) => (a.signup_end || '9999').localeCompare(b.signup_end || '9999'));
+  if (q.get('sort') === 'recommended') rows.sort((a, b) => (b.homepage_featured - a.homepage_featured) || (b.is_key - a.is_key) || (b.is_recommended - a.is_recommended) || (b.recommend_level - a.recommend_level) || (b.sort_weight - a.sort_weight) || (b.id - a.id));
   return rows;
 }
 
-function getPublicEvent(id) {
+function getPublicEvent(id, viewer = null) {
   const e = v2.getEvent(Number(id));
   if (!e || e.publication !== 'published') throw U.notFound('赛事不存在或未发布');
+  const o = ops.getEventOps(e.id);
+  if (!ops.canViewEvent(o, viewer)) throw U.notFound('赛事不存在或未发布');
   const s = getEventSettings(e.id, e);
-  return { ...e, status: eventStatus(e), settings: { ...s, fields: parseFields(s) } };
+  return { ...e, status: eventStatus(e), ...publicOps(o), settings: { ...s, fields: parseFields(s) } };
 }
 
 /* ---------------- 报名设置（赛事中心工作人员/负责人） ---------------- */
