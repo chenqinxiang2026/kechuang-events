@@ -219,3 +219,31 @@ npm test
 | `V5.0未完成功能说明.md` | V4 缺失、未真机/真实 SMTP/公网验证项、已知边界与后续建议 |
 
 **测试**：`cd v3 && npm test` → 60 / 60 通过（`test/v3.test.cjs` 30 + `test/v5.test.cjs` 30，内存 SQLite + 临时上传/备份目录）。
+
+---
+
+## 10. V7.0 更新说明
+
+**版本**：`v3/package.json` → `7.0.0`，`/api/meta` → `version: 7.0.0`。迁移版本 `7 / v7.0-multi-school-tenant-license-platform`（只追加表/列/视图与回填，不删 V2/V3/V5 数据）。基于 `main`（`5d00d9a`）在 `release/v7.0` 分支独立开发，**未合并、未重写 V6.0 代码**，未改动 `emblem.webp`、`events.json`。
+
+**新增功能**
+
+- **10 类角色 / 53 项权限**：新增 `platform_admin`（平台超级管理员，8 项平台权限，不访问学校业务数据）、`school_admin`（学校管理员，35 项本校权限）；`super_admin` 调整为 43 项学校业务权限。
+- **平台运营后台** `/platform`（`platform.html` + `js/platform.js`）：概览、学校租户、软件授权、数据同步、平台审计、平台设置；学校详情含资料/开通流程/管理员/域名/授权/功能模块/统一认证/数据同步。
+- **学校独立空间** `/s/<学校代码>`（`school.html` + `js/school.js` + `css/school.css`）：学校品牌（Logo、主题色）、公告、本校赛事与授权提示；支持已验证自定义域名与平台子域名 Host 识别。
+- **学校开通流程**：7 步进度、隔离自检、完成开通校验；新建学校自动生成试用授权、默认 16 项模块与品牌配置。
+- **软件授权**：试用/标准/专业/定制；待开通/生效中/即将到期/已到期/已暂停/已终止；新增/编辑/延长/暂停/恢复/终止/历史/CSV 导出；到期与暂停拦截（403 `LICENSE_INACTIVE`）、用户/学院上限（403 `LICENSE_LIMIT`）；不含支付收费。
+- **学校功能模块开关**：16 项模块，平台按学校开关；已映射模块关闭后 403 `MODULE_DISABLED`；不删数据，重开恢复。
+- **统一身份认证预留配置**：OIDC/OAuth2/SAML2/CAS 配置保存、密钥 AES-256-GCM 加密（`v7enc:`）不回显；仅预留配置，不伪造 SSO 登录。
+- **数据同步中心**：7 类数据、预览/执行/冲突/幂等/重试/定时计划（服务启动及每 60 秒扫描）。
+- **学校级 AI 数据**：备赛计划、知识文档（school/college/private）、AI 使用日志与学校/平台统计，严格按学校隔离。
+- **学校工作台 V7 页面**（`js/v7.js`）：学校概览、品牌与首页配置、软件授权与模块、AI 使用统计；平台管理员登录 `/space` 自动跳 `/platform`。
+- **命令行授予**：`node server/grant.cjs <邮箱> platform_admin`、`node server/grant.cjs <邮箱> school_admin <学校代码>`。
+
+**V7 文档**（`docs/`，13 项）
+
+`V7.0完成报告.md`、`V7.0多租户架构说明.md`、`V7.0学校开通流程.md`、`V7.0授权管理说明.md`、`V7.0学校功能模块清单.md`、`V7.0数据库迁移说明.md`、`V7.0API接口清单.md`、`V7.0学校管理员访问地址.md`、`V7.0平台超级管理员访问地址.md`、`V7.0数据隔离测试报告.md`、`V7.0安全测试报告.md`、`V7.0Git分支和提交记录.md`、`V7.0未完成事项.md`。
+
+**测试**：`cd v3 && npm test` → 73 / 73 通过（`test/v3.test.cjs` 30 + `test/v5.test.cjs` 30 + `test/v7.test.cjs` 13，内存 SQLite + 临时上传/备份目录）。
+
+**环境变量**：新增可选 `V7_SECRET_KEY`、`V7_DOMAIN_VERIFY_BYPASS`（仅测试/本地）、`PUBLIC_BASE_URL`，见 `.env.example`。
