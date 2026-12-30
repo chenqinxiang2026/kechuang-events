@@ -750,37 +750,180 @@
     });
   }
   async function renderOps(view) {
-    const load = async () => {
-      view.innerHTML = loading();
+    const selected = new Set();
+    let currentRows = [], currentData = null, currentIntel = null;
+    const load = async (clearSel = false) => {
+      if (clearSel) selected.clear();
+      view.innerHTML = loading('正在加载赛事智能运营中心…');
       const f = V.opsQ || {};
-      const data = await call('/api/admin/ops/events' + qs(f));
+      const days = V.opsDays || 30;
+      let intel, data;
+      try {
+        await me();
+        [intel, data] = await Promise.all([
+          call('/api/admin/ops/intelligence?days=' + encodeURIComponent(days)),
+          call('/api/admin/ops/events' + qs({ publication: f.publication || '', ownership: f.ownership || '', featured: f.featured || '', health: f.health || '', alert: f.alert || '', q: f.q || '' }))
+        ]);
+      } catch (err) {
+        view.innerHTML = `<div class="v5-page"><div class="v5-hero"><div><h2>赛事智能运营中心</h2><p>实时运营指标、智能健康度诊断、风险预警与运营调度</p></div></div>${card('加载失败', `<div class="v8-error"><b>无法加载运营数据：</b>${esc(err.message || err)}<div class="v8-error-actions"><button type="button" class="btn small primary" id="v8OpsRetry">重新加载</button></div></div>`)}</div>`;
+        const retry = view.querySelector('#v8OpsRetry'); if (retry) retry.onclick = () => load();
+        return;
+      }
+      currentData = data; currentIntel = intel;
       const rows = data.rows || [];
+      currentRows = rows;
       const byId = {}; rows.forEach(e => { byId[e.id] = e; });
-      const body = table(['赛事', '发布 / 核验状态', '归属 / 可见性', '推荐 / 展示', '标签 / 排序', '操作'], rows, e => {
+      const k = intel.kpis || {};
+      const dist = intel.health_distribution || {};
+      const alerts = intel.alerts || [];
+      const alertIds = new Set(alerts.map(a => a.event_id));
+      // 只保留当前筛选结果中仍存在的勾选项
+      for (const id of [...selected]) if (!byId[id]) selected.delete(id);
+
+      const alertHtml = alerts.length ? alerts.map(a => `<article class="v8-alert sev-${esc(a.severity)}">
+          <div class="v8-alert-top"><span class="v8-sev ${esc(a.severity)}">${esc(a.severity_label)}优先级</span><span class="v8-alert-type">${esc(a.type_label)}</span><span class="v8-alert-event">${esc(a.event_title)}</span></div>
+          <div class="v8-alert-msg">${esc(a.message)}</div>
+          <div class="v8-alert-sugg">建议：${esc(a.suggestion)}</div>
+          <div class="v8-alert-actions"><button type="button" class="btn small primary" data-act="alert-go" data-id="${esc(a.event_id)}" data-code="${esc(a.action_code)}">${esc(a.action_label)}</button><button type="button" class="btn small" data-act="alert-ack" data-key="${esc(a.key)}">标记已处理</button></div>
+        </article>`).join('') : `<div class="v5-empty">当前没有待处理的运营风险预警，赛事运营状态良好。</div>`;
+      const insightHtml = (intel.insights || []).map(ins => {
+        let href = ins.href || '';
+        if (href === '#/stats' && !hasPerm('stats.view')) href = '';
+        return `<article class="v8-insight tone-${esc(ins.tone || 'blue')}"><div class="v8-insight-title">${esc(ins.title)}</div><div class="v8-insight-detail">${esc(ins.detail)}</div>${href ? `<a class="v8-insight-link" href="${esc(href)}">${esc(ins.action_label || '查看')} →</a>` : ''}</article>`;
+      }).join('') || empty('暂无运营建议');
+      const trendLine = chartLine((intel.trend || {}).dates || [], [
+        { name: '有效报名', color: '#2b5fd9', values: (intel.trend || {}).registrations || [] },
+        { name: '新增收藏', color: '#b8892b', values: (intel.trend || {}).favorites || [] }
+      ], { label: '近' + days + '天报名与收藏趋势' });
+      const funnelBars = chartBars((intel.funnel || []).map((x, i) => ({ label: x.label, value: x.value, color: ['#14306b', '#2b5fd9', '#17794a', '#b8892b'][i] })), { label: '赛事报名转化漏斗' });
+      const healthDonut = chartDonut([
+        { label: '优秀', value: dist.excellent || 0, color: '#17794a' },
+        { label: '良好', value: dist.good || 0, color: '#2b5fd9' },
+        { label: '待完善', value: dist.fair || 0, color: '#b8892b' },
+        { label: '风险', value: dist.risk || 0, color: '#c8102e' }
+      ], { label: '赛事运营健康度分布', center: '赛事' });
+      const hotTable = table(['赛事', '热度', '有效报名', '通过报名', '收藏', '团队'], (intel.hot_events || []).map(h => ({ ...h })), h => {
+        const row = rows.find(r => r.id === h.id) || {};
+        return `<tr><td><div class="cell-main">${esc(h.title)}</div><div class="cell-sub">${esc(h.category || '')} · ${esc(h.signup_status || '')}</div></td><td class="cell-num"><b>${esc(h.heat_score ?? 0)}</b></td><td class="cell-num">${esc(h.registrations_count ?? 0)}</td><td class="cell-num">${esc(row.approved_registrations_count ?? 0)}</td><td class="cell-num">${esc(h.favorites_count ?? 0)}</td><td class="cell-num">${esc(h.teams_count ?? 0)}</td></tr>`;
+      }, '暂无互动数据，产生报名、收藏或团队后自动统计');
+      const logsHtml = (intel.recent_logs || []).length ? `<ul class="v8-loglist">${intel.recent_logs.map(a => `<li><span class="v8-log-time">${esc(fmtTime(a.created_at))}</span><span class="v8-log-main"><b>${esc(a.action_label || a.action)}</b> · ${esc(a.actor_name || '系统')}<em>${esc(short(a.detail || '', 48))}</em></span></li>`).join('')}</ul>` : empty('暂无运营操作记录');
+
+      const body = table(['选择', '赛事', '运营健康度', '发布 / 核验状态', '归属 / 可见性', '推荐 / 展示', '互动数据', '操作'], rows, e => {
         const verified = e.verification === 'verified';
         const acts = [`<button type="button" class="btn small primary" data-act="ops" data-id="${esc(e.id)}">运营设置</button>`];
         if (!verified) acts.push(`<a class="btn small" href="#/event-config">先去核验</a>`);
         const pubMap = { draft: [['publish', '发布上线']], offline: [['publish', '重新发布']], published: [['offline', '下架'], ['archive', '归档']], archived: [['publish', '重新发布']] };
         if (verified) (pubMap[e.publication] || []).forEach(([a, label]) => { acts.push(`<button type="button" class="btn small" data-act="pub" data-pub="${esc(a)}" data-id="${esc(e.id)}">${esc(label)}</button>`); });
-        return `<tr><td><div class="cell-main">${esc(e.title)}</div><div class="cell-sub">${esc(e.category || '')} · ${esc(e.scope || '')} · ${esc(e.level || '')}${e.content_section ? ' · ' + esc(SECTION_LABEL[e.content_section] || e.content_section) : ''}</div></td><td>${stChip(PUB_LABEL[e.publication] || e.publication, e.publication === 'published' ? 'green' : e.publication === 'offline' ? 'amber' : '')}<div class="cell-sub">${chip(VER_LABEL[e.verification || 'pending'] || e.verification || '待核实', verified ? 'green' : 'amber')}${e.verified_at ? ' 最后核对 ' + esc(e.verified_at) : ''}</div></td><td>${chip(e.ownership || 'school', e.ownership === 'national' ? 'purple' : e.ownership === 'college' ? 'blue' : '')}<div class="cell-sub">${esc(e.visibility || '')}${e.college_name ? ' · ' + esc(e.college_name) : ''}</div></td><td>${chip(e.recommend_label || ('等级 ' + e.recommend_level), e.recommend_level > 0 ? 'gold' : '')}<div class="cell-sub">首页 ${e.homepage_featured ? '✓' : '—'} · 推荐 ${e.is_recommended ? '✓' : '—'} · 重点 ${e.is_key ? '✓' : '—'}</div></td><td>${e.hot_tag ? chip(e.hot_tag, 'red') : '<span class="small muted">—</span>'}<div class="cell-sub">权重 ${esc(e.sort_weight || 0)}${e.display_scope ? ' · ' + esc((data.display_scopes || {})[e.display_scope] || e.display_scope) : ''}</div></td><td><div class="actions">${acts.join('')}</div></td></tr>`;
-      }, '暂无赛事');
-      view.innerHTML = `<div class="v5-page">
-        <div class="v5-hero"><div><h2>赛事运营中心</h2><p>统一管理赛事推荐等级、首页展示、热门标签、排序权重、展示时间与范围，以及发布 / 下架 / 归档</p><div class="v5-hero-meta"><span class="v5-chip">共 ${rows.length} 场</span><span class="v5-chip green">已发布 ${rows.filter(x => x.publication === 'published').length}</span><span class="v5-chip gold">首页展示 ${rows.filter(x => x.homepage_featured).length}</span><span class="v5-chip">推荐 ${rows.filter(x => x.is_recommended || x.recommend_level > 0).length}</span></div></div></div>
-        ${card('筛选', `<div class="v5-toolbar"><label class="field"><span>发布状态</span>${selectInput('publication', Object.entries(PUB_LABEL), f.publication || '', '全部', 'id="v5OpsPub"')}</label><label class="field"><span>归属</span>${selectInput('ownership', [['school', '学校'], ['college', '学院'], ['national', '全国共享']], f.ownership || '', '全部', 'id="v5OpsOwn"')}</label><label class="field"><span>仅看首页展示</span>${selectInput('featured', [['1', '是']], f.featured || '', '不限', 'id="v5OpsFeat"')}</label><label class="field"><span>搜索赛事名称</span><input id="v5OpsKw" value="${esc(f.q || '')}" placeholder="关键词"></label><button type="button" class="btn small primary" id="v5OpsSearch">查询</button></div>`)}
-        ${card('赛事列表', body)}
+        const issues = (e.health_issues || []).slice(0, 2).join('、');
+        return `<tr>
+          <td><input type="checkbox" class="v8-rowck" data-id="${esc(e.id)}" aria-label="选择赛事 ${esc(e.title)}" ${selected.has(e.id) ? 'checked' : ''}></td>
+          <td><div class="cell-main">${esc(e.title)} ${alertIds.has(e.id) ? '<span class="v5-chip red">预警</span>' : ''}</div><div class="cell-sub">${esc(e.category || '')} · ${esc(e.scope || '')} · ${esc(e.level || '')}${e.content_section ? ' · ' + esc(SECTION_LABEL[e.content_section] || e.content_section) : ''}</div><div class="cell-sub">报名状态：${esc(e.signup_status || '待核实')}${e.signup_end ? ' · 截止 ' + esc(e.signup_end) : ' · 截止日期未公布'}</div></td>
+          <td><span class="v8-health ${esc(e.health_tone || '')}"><b>${esc(e.health_score ?? 0)}</b><small>${esc(e.health_label || '')}</small></span>${issues ? `<div class="cell-sub" title="${esc((e.health_issues || []).join('、'))}">${esc(issues)}${(e.health_issues || []).length > 2 ? ' 等' : ''}</div>` : '<div class="cell-sub">关键信息完整</div>'}</td>
+          <td>${stChip(PUB_LABEL[e.publication] || e.publication, e.publication === 'published' ? 'green' : e.publication === 'offline' ? 'amber' : '')}<div class="cell-sub">${chip(VER_LABEL[e.verification || 'pending'] || e.verification || '待核实', verified ? 'green' : 'amber')}${e.verified_at ? ' 最后核对 ' + esc(e.verified_at) : ''}</div></td>
+          <td>${chip(e.ownership || 'school', e.ownership === 'national' ? 'purple' : e.ownership === 'college' ? 'blue' : '')}<div class="cell-sub">${esc(e.visibility || '')}${e.college_name ? ' · ' + esc(e.college_name) : ''}</div></td>
+          <td>${chip(e.recommend_label || ('等级 ' + e.recommend_level), e.recommend_level > 0 ? 'gold' : '')}<div class="cell-sub">首页 ${e.homepage_featured ? '✓' : '—'} · 推荐 ${e.is_recommended ? '✓' : '—'} · 重点 ${e.is_key ? '✓' : '—'}</div><div class="cell-sub">${e.hot_tag ? esc(e.hot_tag) + ' · ' : ''}权重 ${esc(e.sort_weight || 0)}${e.display_end ? ' · 展示至 ' + esc(e.display_end) : ''}</div></td>
+          <td class="cell-num"><b>${esc(e.registrations_count ?? 0)}</b> 报名<div class="cell-sub">通过 ${esc(e.approved_registrations_count ?? 0)} · 收藏 ${esc(e.favorites_count ?? 0)} · 团队 ${esc(e.teams_count ?? 0)} · 热度 ${esc(e.heat_score ?? 0)}</div></td>
+          <td><div class="actions">${acts.join('')}</div></td>
+        </tr>`;
+      }, '暂无赛事，请调整筛选条件或先在「赛事报名配置」中创建赛事');
+
+      view.innerHTML = `<div class="v5-page v8-ops-page">
+        <div class="v5-hero"><div><h2>赛事智能运营中心</h2><p>基于真实赛事、报名、收藏与团队数据，自动生成运营健康度、风险预警、转化分析与运营建议</p><div class="v5-hero-meta"><span class="v5-chip">近 ${esc(days)} 天</span><span class="v5-chip">更新 ${esc(fmtTime(intel.generated_at))}</span><span class="v5-chip green">已发布 ${esc(k.published_events ?? 0)} 场</span><span class="v5-chip gold">平均健康度 ${esc(k.avg_health_score ?? 0)} 分</span><span class="v5-chip red">高优先级预警 ${esc(k.high_alerts ?? 0)} 项</span></div></div>
+          <div class="v5-hero-actions"><label class="v8-hero-select"><span>统计周期</span><select id="v8OpsDays" aria-label="统计周期">${[[7, '近 7 天'], [30, '近 30 天'], [90, '近 90 天']].map(([v, l]) => `<option value="${v}" ${days === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label><button type="button" class="btn small" id="v8OpsRefresh">刷新数据</button>${hasPerm('event.config') ? '<button type="button" class="btn small" id="v8OpsRemind">发送截止提醒</button>' : ''}<a class="btn small" href="#/event-config">赛事配置与核验</a></div></div>
+        <div class="v8-summary"><span class="v8-summary-dot"></span><div><b>智能运营摘要</b><p>${esc(intel.summary || '')}</p></div></div>
+        <div class="v5-grid cols-4">
+          ${kpi('可见赛事总数', k.total_events ?? 0, '已发布 ' + num(k.published_events) + ' 场 · 报名中 ' + num(k.registering_events) + ' 场')}
+          ${kpi('待核验赛事', k.pending_verify_events ?? 0, '其中已发布未核验 ' + num(k.published_unverified) + ' 场', num(k.published_unverified) ? 'red' : '')}
+          ${kpi('累计有效报名', k.registrations_total ?? 0, '审核通过 ' + num(k.registrations_approved) + ' 人')}
+          ${kpi('产生报名赛事率', num(k.registration_event_rate) + '%', num(k.registered_event_count) + ' 场赛事已产生报名', 'green')}
+          ${kpi('收藏 / 团队', num(k.favorites_total) + ' / ' + num(k.teams_total), '累计收藏与团队互动')}
+          ${kpi('首页展示 / 推荐', num(k.featured_events) + ' / ' + num(k.recommended_events), '当前运营位配置')}
+          ${kpi('平均运营健康度', num(k.avg_health_score) + ' 分', '待完善 ' + num((dist.fair || 0) + (dist.risk || 0)) + ' 场 · 优秀 ' + num(dist.excellent || 0) + ' 场', k.avg_health_score >= 60 ? 'green' : 'gold')}
+          ${kpi('待处理运营预警', k.active_alerts ?? 0, '高优先级 ' + num(k.high_alerts) + ' 项 · 已处理 ' + num(k.handled_alerts) + ' 项', num(k.high_alerts) ? 'red' : 'green')}
+        </div>
+        <div class="v5-grid side">
+          ${card('智能运营预警', `<div class="v8-alert-list">${alertHtml}</div>`, '待处理 ' + alerts.length + ' 项 · 已处理 ' + num(intel.handled_count) + ' 项')}
+          ${card('智能运营建议', `<div class="v8-insight-list">${insightHtml}</div>`, '基于真实统计数据自动生成')}
+        </div>
+        <div class="v5-grid cols-2">
+          ${card('报名与收藏趋势', trendLine, '近 ' + days + ' 天真实数据')}
+          ${card('赛事报名转化', funnelBars + `<div class="v8-funnel-note">已发布 → 报名中 → 产生报名 → 有审核通过报名（按赛事场次统计）</div>`)}
+        </div>
+        <div class="v5-grid cols-2">
+          ${card('热门赛事排行', hotTable, '按报名、通过报名、收藏与团队综合热度')}
+          ${card('运营健康度分布', healthDonut, '按赛事健康度模型计算')}
+        </div>
+        <div class="v5-grid cols-2">
+          ${card('最近运营操作', logsHtml, '来自审计日志')}
+          ${card('运营工作台入口', `<div class="v8-quick-links"><a href="#/event-config"><b>赛事配置与核验</b><span>完善官方来源、日期、核验与报名设置</span></a><a href="#/event-review"><b>学院赛事审核</b><span>处理学院提交的赛事审核任务</span></a><a href="#/announcements"><b>公告中心</b><span>发布赛事通知与报名提醒公告</span></a>${hasPerm('stats.view') ? '<a href="#/stats"><b>数据中心</b><span>查看全校统计报表与导出</span></a>' : ''}</div>`, '常用功能')}
+        </div>
+        ${card('赛事运营列表', `<div class="v5-toolbar v8-filterbar">
+            <label class="field"><span>发布状态</span>${selectInput('publication', Object.entries(PUB_LABEL), f.publication || '', '全部', 'id="v5OpsPub"')}</label>
+            <label class="field"><span>归属</span>${selectInput('ownership', [['school', '学校'], ['college', '学院'], ['national', '全国共享']], f.ownership || '', '全部', 'id="v5OpsOwn"')}</label>
+            <label class="field"><span>运营健康度</span>${selectInput('health', [['risk', '需关注（待完善/风险）'], ['good', '健康（优秀/良好）']], f.health || '', '全部', 'id="v8OpsHealth"')}</label>
+            <label class="field"><span>风险筛选</span>${selectInput('alert', [['1', '仅看有预警赛事']], f.alert || '', '不限', 'id="v8OpsAlert"')}</label>
+            <label class="field"><span>仅看首页展示</span>${selectInput('featured', [['1', '是']], f.featured || '', '不限', 'id="v5OpsFeat"')}</label>
+            <label class="field"><span>搜索赛事名称</span><input id="v5OpsKw" value="${esc(f.q || '')}" placeholder="关键词 / 编号 / 主办单位"></label>
+            <button type="button" class="btn small primary" id="v5OpsSearch">查询</button><button type="button" class="btn small" id="v8OpsReset">重置</button>
+          </div>
+          <div class="v8-batchbar"><label class="check"><input type="checkbox" id="v8OpsAll"> 全选当前列表</label><span class="v8-selcount" id="v8SelCount">已选 0 场</span><span class="v5-spacer"></span><select id="v8BatchAct" aria-label="批量操作"><option value="recommend">批量设为推荐赛事</option><option value="unrecommend">批量取消推荐</option><option value="feature">批量设为首页展示</option><option value="unfeature">批量取消首页展示</option></select><button type="button" class="btn small primary" id="v8BatchApply">执行批量操作</button></div>
+          ${body}`, '共 ' + rows.length + ' 场')}
       </div>`;
-      const read = () => { V.opsQ = { publication: (view.querySelector('#v5OpsPub') || {}).value || '', ownership: (view.querySelector('#v5OpsOwn') || {}).value || '', featured: (view.querySelector('#v5OpsFeat') || {}).value || '', q: (view.querySelector('#v5OpsKw') || {}).value || '' }; load(); };
-      ['#v5OpsPub', '#v5OpsOwn', '#v5OpsFeat'].forEach(id => { const el = view.querySelector(id); if (el) el.onchange = read; });
-      const sb = view.querySelector('#v5OpsSearch'); if (sb) sb.onclick = read;
+
+      const syncSel = () => { view.querySelectorAll('.v8-rowck').forEach(ck => { ck.checked = selected.has(Number(ck.dataset.id)); }); const all = view.querySelector('#v8OpsAll'); if (all) all.checked = rows.length > 0 && rows.every(r => selected.has(r.id)); const cnt = view.querySelector('#v8SelCount'); if (cnt) cnt.textContent = '已选 ' + selected.size + ' 场'; };
+      syncSel();
+      view.querySelectorAll('.v8-rowck').forEach(ck => { ck.onchange = () => { const id = Number(ck.dataset.id); if (ck.checked) selected.add(id); else selected.delete(id); syncSel(); }; });
+      const allCk = view.querySelector('#v8OpsAll'); if (allCk) allCk.onchange = () => { selected.clear(); if (allCk.checked) rows.forEach(r => selected.add(r.id)); syncSel(); };
+      const read = (reset = false) => {
+        if (reset) { V.opsQ = {}; }
+        else V.opsQ = { publication: (view.querySelector('#v5OpsPub') || {}).value || '', ownership: (view.querySelector('#v5OpsOwn') || {}).value || '', health: (view.querySelector('#v8OpsHealth') || {}).value || '', alert: (view.querySelector('#v8OpsAlert') || {}).value || '', featured: (view.querySelector('#v5OpsFeat') || {}).value || '', q: (view.querySelector('#v5OpsKw') || {}).value || '' };
+        load(true);
+      };
+      ['#v5OpsPub', '#v5OpsOwn', '#v5OpsFeat', '#v8OpsHealth', '#v8OpsAlert'].forEach(id => { const el = view.querySelector(id); if (el) el.onchange = () => read(); });
+      const sb = view.querySelector('#v5OpsSearch'); if (sb) sb.onclick = () => read();
+      const rs = view.querySelector('#v8OpsReset'); if (rs) rs.onclick = () => read(true);
+      const daysSel = view.querySelector('#v8OpsDays'); if (daysSel) daysSel.onchange = () => { V.opsDays = Number(daysSel.value) || 30; load(); };
+      const refresh = view.querySelector('#v8OpsRefresh'); if (refresh) refresh.onclick = () => load();
+      const remindBtn = view.querySelector('#v8OpsRemind'); if (remindBtn) remindBtn.onclick = async () => {
+        if (!(await confirmDlg('发送截止提醒', '将扫描未来 3 天内报名截止的已核验赛事，向已收藏未报名或报名未提交的用户发送站内提醒（按用户设置同时发送邮件）。确认发送？', '发送提醒'))) return;
+        try { const r = await call('/api/admin/remind', { method: 'POST', body: { days: 3 } }); toast(`已扫描 ${r.events || 0} 场临近截止赛事，发送 ${r.sent || 0} 条站内提醒`, 'ok'); load(); } catch (err) { toast(err.message, 'error'); }
+      };
+      const publishAction = async (e, action, note = '') => {
+        try { await call('/api/admin/ops/events/' + e.id + '/publication', { method: 'POST', body: { action, note } }); toast('操作成功', 'ok'); load(); } catch (err) { toast(err.message, 'error'); }
+      };
       on(view, '[data-act="ops"]', (ev, el) => { const e = byId[el.dataset.id]; if (e) openOpsForm(e, data, load); });
       on(view, '[data-act="pub"]', async (ev, el) => {
         const e = byId[el.dataset.id]; if (!e) return; const action = el.dataset.pub;
         if (action === 'publish' && e.verification !== 'verified') return toast('赛事尚未核验通过，请先在「赛事报名配置」中完成核验再发布', 'error');
-        let note = '';
-        if (action === 'offline' || action === 'archive') { const input = window.prompt((action === 'offline' ? '下架' : '归档') + '说明（可选）：', ''); if (input == null) return; note = input.trim(); }
-        else if (!(await confirmDlg('确认发布', `确认${PUB_LABEL[e.publication] === '草稿' ? '发布' : '重新发布'}「${e.title}」？`, '发布'))) return;
-        try { await call('/api/admin/ops/events/' + e.id + '/publication', { method: 'POST', body: { action, note } }); toast('操作成功', 'ok'); load(); } catch (err) { toast(err.message, 'error'); }
+        if (action === 'offline' || action === 'archive') {
+          const label = action === 'offline' ? '下架' : '归档';
+          formModal(label + '赛事 · ' + short(e.title, 18), `${field('操作说明（可选）', '<input name="note" maxlength="200" placeholder="填写' + label + '原因或说明">', 'full')}`, '确认' + label, async o => { await publishAction(e, action, o.note || ''); closeDlg(); });
+        } else if (await confirmDlg('确认发布', `确认${PUB_LABEL[e.publication] === '草稿' ? '发布' : '重新发布'}「${e.title}」？`, '发布')) {
+          await publishAction(e, action);
+        }
       });
+      on(view, '[data-act="alert-ack"]', async (ev, el) => {
+        if (!(await confirmDlg('处理运营预警', '确认将这条预警标记为已处理？处理后不再出现在待处理列表。', '确认处理'))) return;
+        try { await call('/api/admin/ops/alerts/ack', { method: 'POST', body: { alert_key: el.dataset.key } }); toast('预警已标记处理', 'ok'); load(); } catch (err) { toast(err.message, 'error'); }
+      });
+      on(view, '[data-act="alert-go"]', async (ev, el) => {
+        const code = el.dataset.code; const e = byId[el.dataset.id];
+        if (code === 'ops' && e) return openOpsForm(e, data, load);
+        if (code === 'publish' && e) return publishAction(e, 'publish');
+        location.hash = '#/event-config';
+      });
+      const batchBtn = view.querySelector('#v8BatchApply'); if (batchBtn) batchBtn.onclick = async () => {
+        if (!selected.size) return toast('请先勾选要操作的赛事', 'error');
+        const action = (view.querySelector('#v8BatchAct') || {}).value || 'recommend';
+        const actionLabel = { recommend: '设为推荐赛事', unrecommend: '取消推荐', feature: '设为首页展示', unfeature: '取消首页展示' }[action] || action;
+        if (!(await confirmDlg('确认批量操作', `确认将已选的 ${selected.size} 场赛事${actionLabel}？`, '执行操作'))) return;
+        try {
+          const r = await call('/api/admin/ops/events/batch', { method: 'POST', body: { action, event_ids: [...selected] } });
+          const skipped = (r.skipped || []).length;
+          toast(`已处理 ${r.updated || 0} 场赛事${skipped ? '，跳过 ' + skipped + ' 场：' + (r.skipped[0].reason || '') : ''}`, 'ok');
+          selected.clear(); load();
+        } catch (err) { toast(err.message, 'error'); }
+      };
     };
     await load();
   }
@@ -1041,7 +1184,7 @@
     'college-people': { title: '学院人员', sub: '分配学院负责人 / 管理员 / 工作人员与权限矩阵', perm: 'college.people.manage', render: renderCollegePeople },
     cockpit: { title: '赛事中心总控驾驶舱', sub: '全校关键指标、待办任务、学院排行、趋势与近期动态', perm: 'center.cockpit', render: renderCockpit },
     'event-review': { title: '学院赛事审核', sub: '审核学院提交的赛事并发布上线 / 退回 / 撤回 / 归档', perm: 'event.review', render: renderEventReview },
-    ops: { title: '赛事运营中心', sub: '推荐等级、首页展示、热门标签、排序、展示范围与发布状态', perm: 'event.ops', render: renderOps },
+    ops: { title: '赛事智能运营中心', sub: '真实运营指标、赛事健康度诊断、智能预警、转化分析与批量运营调度', perm: 'event.ops', render: renderOps },
     announcements: { title: '公告中心', sub: '校级 / 学院 / 角色 / 用户群体公告管理与已读统计', perm: 'announcement.manage', render: renderAnnouncements },
     stats: { title: '数据中心', sub: '全校统计总览、学院下钻、趋势分析、报表导出与快照', perm: 'stats.view', render: renderStats },
     'award-school': { title: '获奖终审认证', sub: '学院初审通过后的学校终审与官方认证', perm: 'award.school.review', render: renderAwardSchool },
@@ -1064,7 +1207,7 @@
     { group: '赛事中心总控', items: [
       { path: 'cockpit', label: '总控驾驶舱', perm: 'center.cockpit' },
       { path: 'event-review', label: '学院赛事审核', perm: 'event.review' },
-      { path: 'ops', label: '赛事运营', perm: 'event.ops' },
+      { path: 'ops', label: '赛事智能运营', perm: 'event.ops' },
       { path: 'announcements', label: '公告中心', perm: 'announcement.manage' },
       { path: 'award-school', label: '获奖终审认证', perm: 'award.school.review' },
       { path: 'stats', label: '数据中心', perm: 'stats.view' }

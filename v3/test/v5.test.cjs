@@ -136,11 +136,11 @@ test.after(async () => {
 });
 
 /* ---------------- 01 基线：V5 迁移与 V3 兼容 ---------------- */
-test('01 基线：V5.0 迁移记录、45 张表 + 视图 + 触发器、8 角色 43 权限、V3 接口兼容（V7 起版本号升级为 7.0.0、角色 10 / 权限 53）', async () => {
+test('01 基线：V5.0 迁移记录、45 张表 + 视图 + 触发器、8 角色 43 权限、V3 接口兼容（V8 起版本号升级为 8.0.0、角色 10 / 权限 53）', async () => {
   const c = new Client();
   const meta = await c.get('/api/meta');
   assert.equal(meta.status, 200);
-  assert.equal(meta.data.version, '7.0.0');
+  assert.equal(meta.data.version, '8.0.0');
   assert.equal((await c.get('/api/events')).status, 200);
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name);
   for (const t of ['schools', 'colleges', 'majors', 'classes', 'organization_members', 'role_assignments', 'permission_policies', 'event_operations',
@@ -1658,5 +1658,5 @@ test('30 全量回归：V3 通知/收藏/角色申请审批/工作台总览/公�
   assert.equal(pub.status, 200);
   assert.ok(Array.isArray(pub.data));
   // 首页门户与赛事详情（V2/V3 兼容）
-  assert.equal((await new Client().get('/api/meta')).data.version, '7.0.0');
+  assert.equal((await new Client().get('/api/meta')).data.version, '8.0.0');
 });

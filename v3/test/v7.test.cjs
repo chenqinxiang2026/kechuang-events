@@ -132,7 +132,7 @@ test.after(async () => {
 test('01 基线：V7 迁移 version=7、新增数据表与视图、10 角色 53 权限、平台/学校管理员权限边界', async () => {
   const meta = await ctx.anon.get('/api/meta');
   assert.equal(meta.status, 200);
-  assert.equal(meta.data.version, '7.0.0');
+  assert.equal(meta.data.version, '8.0.0');
   const mig = db.prepare('SELECT * FROM schema_migrations WHERE version=7').get();
   assert.ok(mig, '缺少 V7 schema_migrations 记录');
   assert.match(mig.name, /v7\.0/);

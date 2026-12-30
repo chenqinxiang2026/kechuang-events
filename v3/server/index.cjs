@@ -6,7 +6,7 @@ const mailer = require('./mailer.cjs');
 const port = Number(process.env.PORT || 3100);
 const host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => {
-  console.log(`科创赛事中心 V7.0 已启动：http://${host}:${port}`);
+  console.log(`科创赛事中心 V8.0 已启动：http://${host}:${port}`);
   console.log(`门户首页：http://${host}:${port}/    工作台：http://${host}:${port}/space（学院工作台 /space#/college · 赛事中心驾驶舱 /space#/cockpit）`);
   console.log(`学校独立空间入口：http://${host}:${port}/s/<学校代码>    平台超级管理员后台：http://${host}:${port}/platform`);
   // 启动时执行一次到期任务：定时发布的学院赛事、定时发布的公告、到期的学校数据定时同步

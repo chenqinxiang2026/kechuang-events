@@ -82,6 +82,326 @@ function canViewEvent(ops, viewer) {
   return true;
 }
 
+/* ---------------- V8.0 智能运营：指标、健康度、预警与批量运营 ---------------- */
+const OPS_HEALTH_LEVELS = { excellent: '优秀', good: '良好', fair: '待完善', risk: '风险' };
+const OPS_SEVERITIES = { high: '高', medium: '中', low: '低' };
+const OPS_ALERT_LABELS = {
+  unverified_published: '已发布但未核验', draft_ready: '已核验待发布', missing_deadline: '缺少报名截止日期',
+  missing_source: '缺少官方来源链接', deadline_soon: '报名临近截止', display_expired: '展示已过期',
+  hot_unpromoted: '高互动未推荐', no_registration: '报名中暂无报名'
+};
+const OPS_AUDIT_LABELS = {
+  event_ops_updated: '更新运营设置', event_published: '发布赛事', event_offline: '下架赛事', event_archived: '归档赛事',
+  ops_alert_acked: '处理运营预警', ops_alert_reopened: '恢复运营预警', ops_batch_updated: '批量运营操作'
+};
+
+function opsToday(today) {
+  if (today) return String(today).slice(0, 10);
+  return U.todayCN ? U.todayCN() : new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+}
+function dateAddCN(dateStr, days) {
+  const t = Date.parse(dateStr + 'T00:00:00+08:00') + days * 86400000;
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date(t));
+}
+function daysBetweenCN(from, to) {
+  if (!from || !to) return null;
+  const a = Date.parse(String(from).slice(0, 10) + 'T00:00:00+08:00');
+  const b = Date.parse(String(to).slice(0, 10) + 'T00:00:00+08:00');
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return Math.round((b - a) / 86400000);
+}
+function signupStatusOf(e, today) {
+  const start = e.signup_start, end = e.signup_end;
+  if (!start && !end) return '待核实';
+  if (start && today < start) return '即将开始';
+  if (end && today > end) return '已截止';
+  if (!end) return '待核实';
+  return '报名中';
+}
+function loadOpsMetrics(sid) {
+  const byEvent = new Map();
+  const ensure = id => {
+    if (!byEvent.has(id)) byEvent.set(id, { registrations_count: 0, approved_registrations_count: 0, favorites_count: 0, teams_count: 0 });
+    return byEvent.get(id);
+  };
+  for (const r of db.prepare(`SELECT event_id,
+      SUM(CASE WHEN status<>'cancelled' THEN 1 ELSE 0 END) AS registrations_count,
+      SUM(CASE WHEN status IN ('approved','completed') THEN 1 ELSE 0 END) AS approved_registrations_count
+    FROM competition_registrations WHERE coalesce(school_id,1)=? GROUP BY event_id`).all(sid)) {
+    const m = ensure(r.event_id);
+    m.registrations_count = Number(r.registrations_count) || 0;
+    m.approved_registrations_count = Number(r.approved_registrations_count) || 0;
+  }
+  for (const r of db.prepare(`SELECT f.event_id, COUNT(*) AS n FROM user_favorites f LEFT JOIN users u ON u.id=f.user_id
+    WHERE coalesce(u.school_id,1)=? GROUP BY f.event_id`).all(sid)) {
+    ensure(r.event_id).favorites_count = Number(r.n) || 0;
+  }
+  for (const r of db.prepare(`SELECT event_id, COUNT(*) AS n FROM teams WHERE coalesce(school_id,1)=? AND status<>'disbanded' GROUP BY event_id`).all(sid)) {
+    ensure(r.event_id).teams_count = Number(r.n) || 0;
+  }
+  return byEvent;
+}
+function opsHealthOf(row, metric, today) {
+  const m = metric || { registrations_count: 0, approved_registrations_count: 0, favorites_count: 0, teams_count: 0 };
+  let score = 0;
+  const issues = [];
+  let actionCode = 'none', actionLabel = '';
+  const setAction = (code, label) => { if (actionCode === 'none') { actionCode = code; actionLabel = label; } };
+
+  if (row.publication === 'published') score += 25;
+  else {
+    score += row.publication === 'offline' ? 10 : row.publication === 'draft' ? 5 : 0;
+    if (row.publication === 'draft') { issues.push('尚为草稿未发布'); setAction('publish', '去发布'); }
+    else if (row.publication === 'offline') { issues.push('赛事已下架'); setAction('publish', '查看发布状态'); }
+    else if (row.publication === 'archived') issues.push('赛事已归档');
+  }
+  if (row.verification === 'verified') score += 15;
+  else { issues.push('尚未核验通过'); setAction('verify', '前往核验'); }
+  if (row.source_url) score += 10;
+  else { issues.push('缺少官方来源链接'); setAction('config', '完善官方来源'); }
+  if (row.signup_end) score += 10;
+  else {
+    issues.push('缺少官方报名截止日期');
+    if (row.publication === 'published' && row.content_section === 'current') setAction('config', '补全官方日期');
+  }
+  if (row.description && String(row.description).trim().length >= 20) score += 5; else { issues.push('赛事介绍不完整'); setAction('config', '完善赛事内容'); }
+  if (row.organizer && String(row.organizer).trim()) score += 5; else { issues.push('缺少主办单位'); setAction('config', '完善赛事内容'); }
+  if (row.recommend_level > 0 || row.is_recommended || row.is_key || row.homepage_featured) score += 5;
+  else if (row.publication === 'published' && row.signup_end) issues.push('尚未配置推荐或首页展示');
+  if (!row.display_end || row.display_end >= today) score += 5;
+  else { issues.push('展示时间已结束'); setAction('ops', '调整展示时间'); }
+  score += 5; // 展示分区有效（当前/往届/公示）
+  const interaction = m.registrations_count + m.favorites_count + m.teams_count;
+  if (interaction > 0) score += 15;
+  else if (row.publication === 'published' && row.verification === 'verified') issues.push('暂无报名、收藏或团队互动');
+
+  score = Math.max(0, Math.min(100, score));
+  const level = score >= 80 ? 'excellent' : score >= 60 ? 'good' : score >= 40 ? 'fair' : 'risk';
+  const tone = level === 'excellent' ? 'green' : level === 'good' ? 'blue' : level === 'fair' ? 'amber' : 'red';
+  const heat = m.registrations_count * 3 + m.approved_registrations_count * 2 + m.favorites_count * 2 + m.teams_count * 2;
+  return {
+    registrations_count: m.registrations_count, approved_registrations_count: m.approved_registrations_count,
+    favorites_count: m.favorites_count, teams_count: m.teams_count, heat_score: heat,
+    signup_status: signupStatusOf(row, today),
+    health_score: score, health_level: level, health_label: OPS_HEALTH_LEVELS[level], health_tone: tone,
+    health_issues: issues, next_action_code: actionCode, next_action_label: actionLabel
+  };
+}
+function attachOpsMetrics(rows, sid, today) {
+  const map = loadOpsMetrics(sid);
+  const day = opsToday(today);
+  return rows.map(row => {
+    const metric = map.get(row.id) || { registrations_count: 0, approved_registrations_count: 0, favorites_count: 0, teams_count: 0 };
+    return { ...row, ...opsHealthOf(row, metric, day) };
+  });
+}
+function buildOpsAlerts(sid, rows, today) {
+  const acks = new Map(db.prepare('SELECT alert_key,state,note,handled_at,handled_by FROM ops_alert_acks WHERE school_id=?').all(sid).map(a => [a.alert_key, a]));
+  const alerts = [];
+  const add = (key, severity, type, row, message, suggestion, action, actionLabel) => {
+    const ack = acks.get(key);
+    alerts.push({
+      key, severity, severity_label: OPS_SEVERITIES[severity], type, type_label: OPS_ALERT_LABELS[type] || type,
+      event_id: row.id, event_title: row.title, event_code: row.code, message, suggestion,
+      action_code: action, action_label: actionLabel,
+      acknowledged: Boolean(ack), ack_state: ack ? ack.state : null, ack_note: ack ? ack.note || '' : '', ack_time: ack ? ack.handled_at : null
+    });
+  };
+  for (const r of rows) {
+    if (r.publication === 'published' && r.verification !== 'verified') {
+      add(`unverified:${r.id}`, 'high', 'unverified_published', r,
+        `《${r.title}》已标记发布，但尚未核验通过，公众门户暂不展示。`,
+        '核对官方来源与日期后完成核验，再确认发布状态。', 'verify', '前往核验');
+    }
+    if (r.verification === 'verified' && r.publication === 'draft' && r.content_section === 'current') {
+      add(`draft_ready:${r.id}`, 'medium', 'draft_ready', r,
+        `《${r.title}》已完成核验，当前仍为草稿状态。`,
+        '确认信息无误后发布上线。', 'publish', '去发布');
+    }
+    if (r.publication === 'published' && r.verification === 'verified' && r.content_section === 'current' && !r.signup_end) {
+      add(`missing_deadline:${r.id}`, 'medium', 'missing_deadline', r,
+        `《${r.title}》尚未填写官方报名截止日期，门户将显示“本届通知未发布”。`,
+        '按官方通知补全报名截止日期。', 'config', '补全日期');
+    }
+    if (r.publication === 'published' && r.verification === 'verified' && !r.source_url) {
+      add(`missing_source:${r.id}`, 'medium', 'missing_source', r,
+        `《${r.title}》缺少官方来源链接，可信度标识显示“待核实”。`,
+        '补充官方通知或官网来源链接。', 'config', '补充来源');
+    }
+    if (r.signup_end && r.signup_status === '报名中' && r.content_section === 'current') {
+      const left = daysBetweenCN(today, r.signup_end);
+      if (left !== null && left >= 0 && left <= 7) {
+        add(`deadline_soon:${r.id}`, left <= 3 ? 'high' : 'medium', 'deadline_soon', r,
+          `《${r.title}》报名将在 ${left === 0 ? '今天' : left + ' 天后'}截止（${r.signup_end}），当前有效报名 ${r.registrations_count} 人。`,
+          '检查报名审核进度，并视需要发送截止提醒或加强运营推广。', 'config', '查看配置');
+      }
+    }
+    if (r.display_end && r.display_end < today && (r.homepage_featured || r.is_recommended || r.recommend_level > 0)) {
+      add(`display_expired:${r.id}`, 'medium', 'display_expired', r,
+        `《${r.title}》展示已于 ${r.display_end} 结束，但仍在推荐/首页展示配置中。`,
+        '调整展示结束日期，或取消首页展示与推荐配置。', 'ops', '调整展示');
+    }
+    if (r.publication === 'published' && r.verification === 'verified' && r.content_section === 'current' && r.heat_score >= 5 && r.recommend_level === 0 && !r.is_recommended) {
+      add(`hot_unpromoted:${r.id}`, 'low', 'hot_unpromoted', r,
+        `《${r.title}》互动热度 ${r.heat_score}（报名 ${r.registrations_count} / 收藏 ${r.favorites_count} / 团队 ${r.teams_count}），尚未设为推荐赛事。`,
+        '可在运营设置中提高推荐等级或设为首页展示。', 'ops', '设为推荐');
+    }
+    if (r.publication === 'published' && r.verification === 'verified' && r.content_section === 'current' && r.signup_status === '报名中' && r.registrations_count === 0 && r.signup_start) {
+      const openDays = daysBetweenCN(r.signup_start, today);
+      if (openDays !== null && openDays >= 7) {
+        add(`no_registration:${r.id}`, 'low', 'no_registration', r,
+          `《${r.title}》报名已开放 ${openDays} 天，暂无有效报名记录。`,
+          '检查报名入口配置，并通过公告、首页推荐或截止提醒加强推广。', 'ops', '运营推广');
+      }
+    }
+  }
+  const weight = { high: 3, medium: 2, low: 1 };
+  alerts.sort((a, b) => (weight[b.severity] - weight[a.severity]) || (a.event_id - b.event_id) || a.type.localeCompare(b.type));
+  const active = alerts.filter(a => !a.acknowledged);
+  return { alerts: active, all_alerts: alerts, handled_count: alerts.length - active.length };
+}
+function buildOpsTrend(sid, days, today) {
+  const dates = [];
+  for (let i = days - 1; i >= 0; i--) dates.push(dateAddCN(today, -i));
+  const start = dates[0];
+  const regRows = db.prepare(`SELECT date(created_at,'+8 hours') AS d, COUNT(*) AS n FROM competition_registrations
+    WHERE coalesce(school_id,1)=? AND status<>'cancelled' AND date(created_at,'+8 hours')>=? GROUP BY d`).all(sid, start);
+  const favRows = db.prepare(`SELECT date(f.created_at,'+8 hours') AS d, COUNT(*) AS n FROM user_favorites f LEFT JOIN users u ON u.id=f.user_id
+    WHERE coalesce(u.school_id,1)=? AND date(f.created_at,'+8 hours')>=? GROUP BY d`).all(sid, start);
+  const regMap = Object.fromEntries(regRows.map(r => [r.d, Number(r.n) || 0]));
+  const favMap = Object.fromEntries(favRows.map(r => [r.d, Number(r.n) || 0]));
+  return { dates, registrations: dates.map(d => regMap[d] || 0), favorites: dates.map(d => favMap[d] || 0) };
+}
+function listOpsIntelligence(user, params = {}) {
+  if (!user.permissions.includes('event.ops') && !user.permissions.includes('event.manage') && !user.permissions.includes('event.publish')) throw U.forbidden('没有赛事运营权限');
+  const q = params.get ? params : new URLSearchParams(params);
+  const rawDays = q.get('days');
+  const days = rawDays === null || rawDays === '' ? 30 : Number(rawDays);
+  if (!Number.isInteger(days) || ![7, 30, 90].includes(days)) throw U.bad('统计周期只支持 7 / 30 / 90 天');
+  const sid = user.school_id || 1;
+  const today = opsToday();
+  const data = listOpsEvents(user, {});
+  const rows = data.rows || [];
+  const { alerts, all_alerts, handled_count } = buildOpsAlerts(sid, rows, today);
+  const published = rows.filter(r => r.publication === 'published');
+  const registering = rows.filter(r => r.publication === 'published' && r.signup_status === '报名中');
+  const regEvents = published.filter(r => r.registrations_count > 0);
+  const approvedEvents = published.filter(r => r.approved_registrations_count > 0);
+  const kpis = {
+    total_events: rows.length,
+    published_events: published.length,
+    registering_events: registering.length,
+    pending_verify_events: rows.filter(r => r.verification !== 'verified').length,
+    published_unverified: rows.filter(r => r.publication === 'published' && r.verification !== 'verified').length,
+    featured_events: rows.filter(r => r.homepage_featured).length,
+    recommended_events: rows.filter(r => r.is_recommended || r.recommend_level > 0).length,
+    registrations_total: rows.reduce((s, r) => s + r.registrations_count, 0),
+    registrations_approved: rows.reduce((s, r) => s + r.approved_registrations_count, 0),
+    favorites_total: rows.reduce((s, r) => s + r.favorites_count, 0),
+    teams_total: rows.reduce((s, r) => s + r.teams_count, 0),
+    registered_event_count: regEvents.length,
+    registration_event_rate: published.length ? Math.round(regEvents.length / published.length * 1000) / 10 : 0,
+    avg_health_score: rows.length ? Math.round(rows.reduce((s, r) => s + r.health_score, 0) / rows.length) : 0,
+    active_alerts: alerts.length,
+    high_alerts: alerts.filter(a => a.severity === 'high').length,
+    handled_alerts: handled_count
+  };
+  const health_dist = { excellent: 0, good: 0, fair: 0, risk: 0 };
+  for (const r of rows) health_dist[r.health_level] = (health_dist[r.health_level] || 0) + 1;
+  const funnel = [
+    { key: 'published', label: '已发布赛事', value: published.length },
+    { key: 'registering', label: '报名中赛事', value: registering.length },
+    { key: 'registered', label: '已产生报名赛事', value: regEvents.length },
+    { key: 'approved', label: '有审核通过报名的赛事', value: approvedEvents.length }
+  ];
+  const trend = buildOpsTrend(sid, days, today);
+  const hot_events = rows.filter(r => r.heat_score > 0).sort((a, b) => b.heat_score - a.heat_score).slice(0, 6)
+    .map(r => ({ id: r.id, title: r.title, category: r.category || '', heat_score: r.heat_score, registrations_count: r.registrations_count, favorites_count: r.favorites_count, teams_count: r.teams_count, signup_status: r.signup_status }));
+  const insights = [];
+  const cnt = (type) => alerts.filter(a => a.type === type).length;
+  if (!rows.length) {
+    insights.push({ key: 'empty', tone: 'blue', title: '暂无赛事数据', detail: '当前学校暂无可见赛事，创建或审核发布赛事后系统会自动生成运营诊断。', href: '#/event-config', action_label: '前往赛事配置' });
+  } else {
+    if (kpis.published_unverified > 0) insights.push({ key: 'verify', tone: 'red', title: `优先处理 ${kpis.published_unverified} 场未核验赛事`, detail: '已发布但未核验的赛事不会对公众展示，请核对官方来源与日期后完成核验。', href: '#/event-config', action_label: '前往核验' });
+    if (kpis.active_alerts > 0) insights.push({ key: 'alerts', tone: kpis.high_alerts > 0 ? 'red' : 'amber', title: `当前有 ${kpis.active_alerts} 项运营预警`, detail: `其中高优先级 ${kpis.high_alerts} 项，建议先处理核验、截止日期与展示过期问题。`, href: '#/ops', action_label: '查看预警' });
+    if (cnt('deadline_soon') > 0) insights.push({ key: 'deadline', tone: 'amber', title: `${cnt('deadline_soon')} 场赛事将在 7 天内截止`, detail: '请检查报名审核进度，并视需要向订阅用户发送截止提醒。', href: '#/ops', action_label: '查看赛事' });
+    if (cnt('missing_deadline') > 0 || cnt('missing_source') > 0) insights.push({ key: 'content', tone: 'amber', title: '部分赛事缺少官方日期或来源', detail: `缺少截止日期 ${cnt('missing_deadline')} 场、缺少官方来源 ${cnt('missing_source')} 场，完善后门户可信度更高。`, href: '#/event-config', action_label: '完善信息' });
+    if (cnt('hot_unpromoted') > 0) insights.push({ key: 'heat', tone: 'blue', title: `${cnt('hot_unpromoted')} 场高互动赛事尚未推荐`, detail: '这些赛事已有报名、收藏或团队互动，可在运营设置中提高推荐等级或设为首页展示。', href: '#/ops', action_label: '调整运营' });
+    insights.push({ key: 'health', tone: kpis.avg_health_score >= 60 ? 'green' : 'amber', title: `赛事平均运营健康度 ${kpis.avg_health_score} 分`, detail: `已发布 ${kpis.published_events} 场、报名中 ${kpis.registering_events} 场；累计有效报名 ${kpis.registrations_total} 人、收藏 ${kpis.favorites_total} 次、团队 ${kpis.teams_total} 个。`, href: '#/stats', action_label: '查看数据中心' });
+  }
+  const logs = db.prepare(`SELECT a.id,a.action,a.target_id,a.detail,a.created_at,u.name AS actor_name FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id
+    WHERE coalesce(a.school_id,1)=? AND (a.action LIKE 'event_%' OR a.action LIKE 'ops_%') ORDER BY a.id DESC LIMIT 10`).all(sid)
+    .map(a => ({ ...a, action_label: OPS_AUDIT_LABELS[a.action] || a.action }));
+  const summary = `当前共 ${kpis.total_events} 场可见赛事，已发布 ${kpis.published_events} 场、报名中 ${kpis.registering_events} 场；累计有效报名 ${kpis.registrations_total} 人、收藏 ${kpis.favorites_total} 次。当前有 ${kpis.active_alerts} 项运营预警（高优先级 ${kpis.high_alerts} 项），赛事平均运营健康度 ${kpis.avg_health_score} 分。`;
+  return {
+    generated_at: new Date().toISOString(), today, days, school_id: sid,
+    kpis, health_distribution: health_dist, funnel, trend, alerts, handled_count, insights, hot_events, recent_logs: logs, summary,
+    severity_labels: OPS_SEVERITIES
+  };
+}
+function ackOpsAlert(user, input = {}, ip = '') {
+  if (!user.permissions.includes('event.ops')) throw U.forbidden('没有赛事运营权限');
+  const sid = user.school_id || 1;
+  const key = String(input.alert_key || '').trim();
+  if (!key || key.length > 160) throw U.bad('预警标识无效');
+  const action = input.action === 'reopen' ? 'reopen' : 'ack';
+  const rows = listOpsEvents(user, {}).rows || [];
+  const { all_alerts } = buildOpsAlerts(sid, rows, opsToday());
+  const alert = all_alerts.find(a => a.key === key);
+  if (!alert) throw U.notFound('预警不存在或已失效，请刷新页面后重试');
+  const note = U.str(input.note, 200, '处理说明') || '';
+  tx(() => {
+    if (action === 'reopen') {
+      db.prepare('DELETE FROM ops_alert_acks WHERE school_id=? AND alert_key=?').run(sid, key);
+      writeAudit({ actor: user, action: 'ops_alert_reopened', targetType: 'event', targetId: alert.event_id, oldState: 'acked', newState: 'active', detail: `${alert.type_label}：${alert.event_title}`, ip });
+    } else {
+      db.prepare(`INSERT INTO ops_alert_acks(school_id,alert_key,event_id,state,note,handled_by,handled_at) VALUES (?,?,?,'resolved',?,?,datetime('now'))
+        ON CONFLICT(school_id,alert_key) DO UPDATE SET event_id=excluded.event_id, state='resolved', note=excluded.note, handled_by=excluded.handled_by, handled_at=datetime('now')`)
+        .run(sid, key, alert.event_id, note || null, user.id);
+      writeAudit({ actor: user, action: 'ops_alert_acked', targetType: 'event', targetId: alert.event_id, oldState: 'active', newState: 'resolved', detail: `${alert.type_label}：${alert.event_title}${note ? '；说明：' + note : ''}`, ip });
+    }
+  });
+  return { ok: true, alert_key: key, state: action === 'reopen' ? 'active' : 'resolved' };
+}
+function batchUpdateOps(user, input = {}, ip = '') {
+  if (!user.permissions.includes('event.ops')) throw U.forbidden('没有赛事运营权限');
+  const actions = {
+    recommend: '批量设为推荐赛事', unrecommend: '批量取消推荐', feature: '批量设为首页展示', unfeature: '批量取消首页展示'
+  };
+  const action = String(input.action || '');
+  if (!actions[action]) throw U.bad('批量操作无效，只支持 recommend / unrecommend / feature / unfeature');
+  const ids = Array.isArray(input.event_ids) ? [...new Set(input.event_ids.map(Number).filter(n => Number.isInteger(n) && n > 0))] : [];
+  if (!ids.length) throw U.bad('请先选择要操作的赛事');
+  if (ids.length > 50) throw U.bad('单次批量操作最多支持 50 场赛事');
+  const sid = user.school_id || 1;
+  const targets = [], skipped = [];
+  for (const id of ids) {
+    const e = v2.getEvent(id);
+    if (!e) { skipped.push({ id, reason: '赛事不存在' }); continue; }
+    const ops = getEventOps(id);
+    if ((ops.school_id || 1) !== sid && !user.roles.includes('super_admin')) { skipped.push({ id, reason: '无权操作其他学校的赛事' }); continue; }
+    if (user.roles.includes('platform_admin') && !user.roles.includes('super_admin')) { skipped.push({ id, reason: '平台管理员不操作学校赛事' }); continue; }
+    targets.push({ e, ops });
+  }
+  if (targets.length) {
+    tx(() => {
+      for (const { e, ops } of targets) {
+        const row = ensureOpsRow(e.id).ops;
+        let next = { ...row };
+        if (action === 'recommend') { next.recommend_level = Math.max(Number(row.recommend_level) || 0, 1); next.is_recommended = 1; }
+        else if (action === 'unrecommend') { next.recommend_level = 0; next.is_recommended = 0; next.is_key = 0; }
+        else if (action === 'feature') next.homepage_featured = 1;
+        else if (action === 'unfeature') next.homepage_featured = 0;
+        db.prepare(`UPDATE event_operations SET recommend_level=?, is_recommended=?, is_key=?, homepage_featured=?, updated_by=?, updated_at=datetime('now') WHERE event_id=?`)
+          .run(next.recommend_level, next.is_recommended, next.is_key, next.homepage_featured, user.id, e.id);
+        v2.revision(e.id, 'V8批量运营:' + user.name, 'event_ops_batch');
+        writeAudit({ actor: user, action: 'ops_batch_updated', targetType: 'event', targetId: e.id, oldState: `推荐${ops.recommend_level}/首页${ops.homepage_featured}`, newState: `推荐${next.recommend_level}/首页${next.homepage_featured}`, detail: actions[action], ip });
+      }
+    });
+  }
+  return { ok: true, action, action_label: actions[action], updated: targets.length, updated_ids: targets.map(t => t.e.id), skipped };
+}
+
 /* ---------------- 管理侧：赛事运营列表与设置 ---------------- */
 function listOpsEvents(user, params = {}) {
   if (!user.permissions.includes('event.ops') && !user.permissions.includes('event.manage') && !user.permissions.includes('center.cockpit') && !user.permissions.includes('event.publish')) throw U.forbidden('没有赛事运营权限');
@@ -99,9 +419,9 @@ function listOpsEvents(user, params = {}) {
       const ops = getEventOps(r.id);
       if (ops.school_id !== sid && ops.ownership !== 'national') return null; // 其它学校私有赛事不可见
       const college = ops.college_id ? db.prepare('SELECT id,name FROM colleges WHERE id=?').get(ops.college_id) : null;
-      return { ...r, signup_start: e.signup_start, signup_end: e.signup_end, ownership: ops.ownership, visibility: ops.visibility, college_id: ops.college_id, college_name: college ? college.name : '', recommend_level: ops.recommend_level, recommend_label: RECOMMEND_LABELS[ops.recommend_level] || '普通', is_key: ops.is_key, is_recommended: ops.is_recommended, homepage_featured: ops.homepage_featured, hot_tag: ops.hot_tag || '', sort_weight: ops.sort_weight, display_start: ops.display_start, display_end: ops.display_end, display_scope: ops.display_scope, ops_note: ops.ops_note || '', source_submission_id: ops.source_submission_id, updated_at: ops.updated_at };
+      return { ...r, signup_start: e.signup_start, signup_end: e.signup_end, description: e.description || '', organizer: e.organizer || '', intro: e.intro || '', ownership: ops.ownership, visibility: ops.visibility, college_id: ops.college_id, college_name: college ? college.name : '', recommend_level: ops.recommend_level, recommend_label: RECOMMEND_LABELS[ops.recommend_level] || '普通', is_key: ops.is_key, is_recommended: ops.is_recommended, homepage_featured: ops.homepage_featured, hot_tag: ops.hot_tag || '', sort_weight: ops.sort_weight, display_start: ops.display_start, display_end: ops.display_end, display_scope: ops.display_scope, ops_note: ops.ops_note || '', source_submission_id: ops.source_submission_id, updated_at: ops.updated_at };
     }).filter(Boolean);
-  let list = rows;
+  let list = attachOpsMetrics(rows, sid, opsToday());
   if (q.get('ownership')) list = list.filter(x => x.ownership === q.get('ownership'));
   if (q.get('publication')) list = list.filter(x => x.publication === q.get('publication'));
   if (q.get('verification')) list = list.filter(x => (x.verification || 'pending') === q.get('verification'));
@@ -110,6 +430,12 @@ function listOpsEvents(user, params = {}) {
   if (q.get('featured') === '1') list = list.filter(x => x.homepage_featured);
   if (q.get('recommended') === '1') list = list.filter(x => x.is_recommended || x.recommend_level > 0);
   if (q.get('college_id')) list = list.filter(x => x.college_id === Number(q.get('college_id')));
+  if (q.get('health') === 'risk') list = list.filter(x => x.health_level === 'fair' || x.health_level === 'risk');
+  if (q.get('health') === 'good') list = list.filter(x => x.health_level === 'excellent' || x.health_level === 'good');
+  if (q.get('alert') === '1') {
+    const alertIds = new Set(buildOpsAlerts(sid, list, opsToday()).alerts.map(a => a.event_id));
+    list = list.filter(x => alertIds.has(x.id));
+  }
   if (q.get('q')) { const kw = q.get('q').trim().toLowerCase(); list = list.filter(x => (x.title + ' ' + x.code + ' ' + (x.organizer || '')).toLowerCase().includes(kw)); }
   return { total: list.length, rows: list, display_scopes: DISPLAY_SCOPES, recommend_labels: RECOMMEND_LABELS };
 }
@@ -168,4 +494,4 @@ function setEventPublication(user, eventId, action, input = {}, ip = '') {
   return { ok: true, publication: nextPub };
 }
 
-module.exports = { DISPLAY_SCOPES, RECOMMEND_LABELS, defaultSchoolId, defaultOps, getEventOps, ensureOpsRow, canViewEvent, viewerCollegeIds, isSchoolWideViewer, listOpsEvents, updateEventOps, setEventPublication, toBool };
+module.exports = { DISPLAY_SCOPES, RECOMMEND_LABELS, OPS_HEALTH_LEVELS, defaultSchoolId, defaultOps, getEventOps, ensureOpsRow, canViewEvent, viewerCollegeIds, isSchoolWideViewer, listOpsEvents, updateEventOps, setEventPublication, toBool, listOpsIntelligence, ackOpsAlert, batchUpdateOps };

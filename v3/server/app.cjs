@@ -112,7 +112,7 @@ route('POST', '/api/auth/change-password', async (ctx) => auth.changePassword(ct
 route('POST', '/api/auth/change-email', async (ctx) => auth.changeEmail(ctx.user, { ...ctx.body, ip: ctx.ip }), A);
 
 /* ===== 公开信息 ===== */
-route('GET', '/api/meta', async () => ({ categories: v2.categories, levels: ['国家级', '国际', '省级', '校级', '院级', '其他'], scopes: v2.scopes, version: '7.0.0', ...siteInfo() }));
+route('GET', '/api/meta', async () => ({ categories: v2.categories, levels: ['国家级', '国际', '省级', '校级', '院级', '其他'], scopes: v2.scopes, version: '8.0.0', ...siteInfo() }));
 route('GET', '/api/events', async (ctx) => EV.listPublicEvents(ctx.query, ctx.user, ctx.tenantSchoolId), { optionalAuth: true });
 route('GET', '/api/events/:id', async (ctx) => EV.getPublicEvent(ctx.params.id, ctx.user, ctx.tenantSchoolId), { optionalAuth: true });
 
@@ -313,6 +313,9 @@ route('POST', '/api/admin/submissions/:id/publish', async (ctx) => SUB.publishSu
 route('POST', '/api/admin/submissions/:id/withdraw', async (ctx) => SUB.withdrawSubmission(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('event.publish'));
 route('POST', '/api/admin/submissions/:id/archive', async (ctx) => SUB.archiveSubmission(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('event.publish'));
 route('GET', '/api/admin/ops/events', async (ctx) => OPS.listOpsEvents(ctx.user, ctx.query), A);
+route('GET', '/api/admin/ops/intelligence', async (ctx) => OPS.listOpsIntelligence(ctx.user, ctx.query), P('event.ops'));
+route('POST', '/api/admin/ops/alerts/ack', async (ctx) => OPS.ackOpsAlert(ctx.user, ctx.body, ctx.ip), P('event.ops'));
+route('POST', '/api/admin/ops/events/batch', async (ctx) => OPS.batchUpdateOps(ctx.user, ctx.body, ctx.ip), P('event.ops'));
 route('PUT', '/api/admin/ops/events/:id', async (ctx) => OPS.updateEventOps(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), P('event.ops'));
 route('POST', '/api/admin/ops/events/:id/publication', async (ctx) => OPS.setEventPublication(ctx.user, Number(ctx.params.id), ctx.body.action, ctx.body, ctx.ip), P('event.publish'));
 route('GET', '/api/cockpit', async (ctx) => CK.cockpit(ctx.user, ctx.query), P('center.cockpit'));
