@@ -1,0 +1,11 @@
+/* V7.0 学校独立空间补充样式 */
+.v7p-brand b, .v7p-brand small { text-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.v7p-event .v7p-tag:first-child { background: rgba(255, 255, 255, .85); }
+.v7p-main { animation: v7pIn .28s ease-out; }
+@keyframes v7pIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (max-width: 860px) {
+  .v7p-header { padding: 12px 16px; }
+  .v7p-hero { padding: 26px 16px 22px; }
+  .v7p-hero h1 { font-size: 23px; }
+  .v7p-main { padding: 16px 14px 32px; }
+}

@@ -60,12 +60,16 @@ function viewerCollegeIds(viewer) {
   return [...ids];
 }
 function isSchoolWideViewer(viewer) {
-  return Boolean(viewer && (viewer.roles || []).some(r => ['center_staff', 'center_director', 'super_admin'].includes(r)));
+  return Boolean(viewer && (viewer.roles || []).some(r => ['center_staff', 'center_director', 'super_admin', 'school_admin'].includes(r)));
 }
 function canViewEvent(ops, viewer) {
   const defId = defaultSchoolId();
   // A. 公开共享：全国共享赛事（national/public）或赛事中心设为公开（public）的赛事，允许所有学校查看
   if (ops.visibility === 'public' && ops.ownership !== 'college') return true;
+  // V7：通过学校独立入口（已验证域名 / 路径 / 查询参数）访问的未登录访客，可查看该学校校级公开赛事与全国共享赛事，不可见他校私有赛事
+  if (viewer && viewer._anonymousTenant) {
+    return ops.school_id === viewer._anonymousTenant && ops.visibility === 'school' && ops.ownership !== 'college';
+  }
   // 未登录访客：默认学校（广东科技学院）主站对外的校级（school）赛事公开可见；学院内部赛事不可见
   if (!viewer) return ops.school_id === defId && ops.visibility === 'school';
   // B. 学校私有 / 学院内部：仅所属学校登录用户可见（多租户隔离）

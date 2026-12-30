@@ -6,10 +6,14 @@ const mailer = require('./mailer.cjs');
 const port = Number(process.env.PORT || 3100);
 const host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => {
-  console.log(`科创赛事中心 V5.0 已启动：http://${host}:${port}`);
+  console.log(`科创赛事中心 V7.0 已启动：http://${host}:${port}`);
   console.log(`门户首页：http://${host}:${port}/    工作台：http://${host}:${port}/space（学院工作台 /space#/college · 赛事中心驾驶舱 /space#/cockpit）`);
-  // 启动时执行一次到期任务：定时发布的学院赛事、定时发布的公告
+  console.log(`学校独立空间入口：http://${host}:${port}/s/<学校代码>    平台超级管理员后台：http://${host}:${port}/platform`);
+  // 启动时执行一次到期任务：定时发布的学院赛事、定时发布的公告、到期的学校数据定时同步
   try { const n1 = require('./submissions.cjs').publishDue(null); const n2 = require('./announcements.cjs').publishDueAnnouncements(); if (n1 || n2) console.log(`[定时任务] 已发布到期学院赛事 ${n1} 项、到期公告 ${n2} 条`); } catch (e) { console.error('[定时任务] 启动扫描失败：', e.message); }
+  try { const r = require('./platform.cjs').runDueSchedules(); if (r.ran) console.log(`[定时任务] 已执行到期数据同步任务 ${r.ran} 个`); } catch (e) { console.error('[定时任务] 数据同步扫描失败：', e.message); }
+  // V7：每分钟检查一次学校数据定时同步任务
+  setInterval(() => { try { require('./platform.cjs').runDueSchedules(); } catch (e) { /* ignore */ } }, 60_000).unref();
   if (!mailer.isConfigured()) console.log('[提示] SMTP 未配置：邮箱验证码与通知邮件无法发送，请按 v3/README.md 设置 SMTP_* 环境变量（或设置 MAIL_TRANSPORT=json 仅本地测试）。');
 });
 function shutdown() { try { db.close(); } catch {} server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); }

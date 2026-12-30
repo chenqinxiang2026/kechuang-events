@@ -13,6 +13,7 @@ const MODULE_RULES = [
   [/^award_/, 'award'],
   [/^announcement_/, 'announcement'],
   [/^settings_|^tenant_/, 'settings'],
+  [/^platform_|^license_|^module_|^sync_|^domain_|^onboarding_|^authconfig_/, 'platform'],
   [/^file_|^upload_/, 'file'],
   [/^audit_/, 'audit']
 ];

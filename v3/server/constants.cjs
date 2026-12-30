@@ -8,7 +8,10 @@ const ROLES = [
   { code: 'college_leader', name: '学院负责人', description: '查看本学院数据、赛事、报名、获奖与管理报表，管理授权范围内的学院人员' },
   { code: 'center_staff', name: '赛事中心工作人员', description: '根据授权管理赛事、审核赛事信息、维护赛事公告、处理报名' },
   { code: 'center_director', name: '赛事中心负责人', description: '全校赛事总控、审核学院赛事、运营与统计、系统设置与审计' },
-  { code: 'super_admin', name: '超级管理员', description: '系统级管理、学校组织与多租户、全局角色权限、系统配置与数据维护' }
+  { code: 'super_admin', name: '超级管理员', description: '系统级管理、学校组织与多租户、全局角色权限、系统配置与数据维护' },
+  // ===== V7.0 平台运营与学校管理员 =====
+  { code: 'platform_admin', name: '平台超级管理员', description: '平台运营后台：学校租户开通、软件授权、功能模块、域名、统一认证配置、数据同步与平台统计' },
+  { code: 'school_admin', name: '学校管理员', description: '学校独立管理员后台：本校用户、学院、赛事、公告、统计、获奖、授权查看与学校品牌配置' }
 ];
 
 // 权限目录：V3.0 原有 21 项 + V5.0 新增 22 项
@@ -57,7 +60,18 @@ const PERMISSIONS = [
   ['stats.view', '查看全校数据中心'],
   ['stats.export', '导出统计报表'],
   ['settings.manage', '管理系统设置'],
-  ['tenant.manage', '管理多租户学校与授权部署']
+  ['tenant.manage', '管理多租户学校与授权部署'],
+  // ===== V7.0 平台运营 / 租户授权 / 学校独立空间 =====
+  ['platform.manage', '平台学校租户管理（创建/编辑/停用恢复/开通）'],
+  ['platform.stats', '查看平台运营统计'],
+  ['platform.settings', '管理平台全局设置'],
+  ['license.manage', '软件授权管理（新增/编辑/延长/暂停/恢复/终止/导出）'],
+  ['module.manage', '学校功能模块授权'],
+  ['domain.manage', '学校访问域名管理'],
+  ['authconfig.manage', '学校统一身份认证配置'],
+  ['sync.manage', '学校数据同步中心'],
+  ['school.settings', '管理本校配置（品牌/首页/公告分类/学校信息）'],
+  ['school.license.view', '查看本校软件授权与功能模块']
 ];
 
 const ROLE_PERMISSIONS = {
@@ -80,11 +94,54 @@ const ROLE_PERMISSIONS = {
     'announcement.view', 'registration.review', 'registration.export', 'award.verify', 'award.school.review', 'dashboard.view',
     'event.config', 'event.review', 'event.publish', 'event.ops', 'event.manage', 'announcement.manage', 'org.view', 'org.manage',
     'center.cockpit', 'stats.view', 'stats.export', 'role.review', 'audit.view', 'settings.manage'],
-  super_admin: PERMISSIONS.map(p => p[0])
+  super_admin: PERMISSIONS.map(p => p[0]).filter(p => !p.startsWith('platform.') && !['license.manage', 'module.manage', 'domain.manage', 'authconfig.manage', 'sync.manage'].includes(p) && !['school.settings', 'school.license.view'].includes(p)),
+  // V7.0：平台超级管理员仅负责平台级运营，不默认拥有任何学校内部业务数据权限
+  platform_admin: ['platform.manage', 'platform.stats', 'platform.settings', 'license.manage', 'module.manage', 'domain.manage', 'authconfig.manage', 'sync.manage'],
+  // V7.0：学校管理员负责本校日常全部业务与配置（不含平台级设置、不含系统备份设置）
+  school_admin: [
+    'profile.view', 'profile.edit', 'event.view', 'favorite.manage', 'notification.view', 'notification.settings', 'dashboard.view',
+    'user.manage', 'role.review', 'audit.view', 'org.view', 'org.manage',
+    'college.overview', 'college.event.manage', 'college.people.manage', 'college.registration.manage', 'college.award.manage', 'college.notice.manage', 'college.stats.view',
+    'center.cockpit', 'event.review', 'event.publish', 'event.ops', 'event.manage', 'event.config',
+    'registration.review', 'registration.export', 'award.verify', 'award.school.review', 'announcement.view', 'announcement.manage',
+    'stats.view', 'stats.export', 'school.settings', 'school.license.view'
+  ]
 };
 
 // 角色层级（用于首页默认入口与菜单优先顺序）
-const ROLE_PRIORITY = ['super_admin', 'center_director', 'center_staff', 'college_leader', 'college_admin', 'college_staff', 'teacher', 'student'];
+const ROLE_PRIORITY = ['platform_admin', 'super_admin', 'school_admin', 'center_director', 'center_staff', 'college_leader', 'college_admin', 'college_staff', 'teacher', 'student'];
+
+// ===== V7.0 平台多高校：功能模块、授权、统一认证、数据同步 =====
+const SCHOOL_MODULES = [
+  ['events_hall', '赛事大厅'],
+  ['national_events', '全国赛事库'],
+  ['school_events', '校内赛事库'],
+  ['email_login', '邮箱注册登录'],
+  ['registration', '学生报名'],
+  ['teams', '团队管理'],
+  ['guidance', '教师指导'],
+  ['ai_assistant', 'AI 赛事助手'],
+  ['ai_prep', 'AI 备赛计划'],
+  ['calendar', '赛事日历'],
+  ['email_notify', '邮件提醒'],
+  ['college_manage', '学院管理'],
+  ['analytics', '数据统计'],
+  ['awards', '获奖管理'],
+  ['announcements', '学校公告'],
+  ['files', '文件管理']
+];
+const SCHOOL_MODULE_CODES = SCHOOL_MODULES.map(m => m[0]);
+const LICENSE_TYPES = { trial: '试用授权', standard: '标准授权', professional: '专业授权', custom: '定制授权' };
+const LICENSE_STATUS = { pending: '待开通', active: '生效中', expiring: '即将到期', expired: '已到期', paused: '已暂停', terminated: '已终止' };
+const AUTH_PROTOCOLS = { oidc: 'OIDC', oauth2: 'OAuth 2.0', saml2: 'SAML 2.0', cas: 'CAS' };
+const SYNC_TYPES = {
+  users: '用户信息同步', teachers: '教师信息同步', colleges: '学院信息同步', majors: '专业信息同步',
+  classes: '班级信息同步', org: '组织架构更新', account_status: '账号状态同步'
+};
+const SCHOOL_ONBOARDING_STEPS = [
+  ['school_created', '新建学校资料'], ['tenant_created', '创建学校租户'], ['admin_assigned', '分配学校管理员'],
+  ['branding_configured', '设置学校基础配置'], ['entry_configured', '配置访问入口'], ['isolation_checked', '检查数据隔离'], ['completed', '完成开通']
+];
 
 // 校园组织成员类型
 const ORG_MEMBER_TYPES = { leader: '学院负责人', admin: '学院赛事管理员', staff: '学院普通工作人员' };
@@ -203,5 +260,6 @@ module.exports = {
   SUBMISSION_TRANSITIONS, ANNOUNCEMENT_CATEGORIES, ANNOUNCEMENT_VISIBILITY, ANNOUNCEMENT_MODES, AWARD_OFFICIAL,
   EVENT_OWNERSHIP, REG_STATUS, REG_TRANSITIONS, FIELD_TYPES, FIELD_KEY_RE, SIGNUP_MODES, VERIFY_PURPOSES,
   CODE_TTL_SECONDS, CODE_MAX_ATTEMPTS, CODE_EMAIL_COOLDOWN, CODE_EMAIL_HOURLY, CODE_EMAIL_DAILY, CODE_IP_HOURLY,
-  LOGIN_MAX_FAILS, LOGIN_LOCK_MINUTES, SESSION_DAYS, NOTIFY_TYPES
+  LOGIN_MAX_FAILS, LOGIN_LOCK_MINUTES, SESSION_DAYS, NOTIFY_TYPES,
+  SCHOOL_MODULES, SCHOOL_MODULE_CODES, LICENSE_TYPES, LICENSE_STATUS, AUTH_PROTOCOLS, SYNC_TYPES, SCHOOL_ONBOARDING_STEPS
 };

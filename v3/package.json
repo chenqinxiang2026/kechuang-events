@@ -1,7 +1,7 @@
 {
   "name": "kechuang-events-v3",
-  "version": "5.0.0",
-  "description": "广东科技学院·科创赛事中心 V5.0：多学院协同管理、赛事中心总控后台、数据统计与运营管理系统（本地 Node 服务 + SQLite）",
+  "version": "7.0.0",
+  "description": "广东科技学院·科创赛事中心 V7.0：多高校租户管理、学校独立空间、软件授权与平台运营系统（本地 Node 服务 + SQLite）",
   "main": "server/index.cjs",
   "scripts": {
     "start": "node --env-file-if-exists=.env server/index.cjs",

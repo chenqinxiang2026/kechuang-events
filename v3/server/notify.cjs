@@ -36,8 +36,9 @@ function notifyUser(userId, { type, title, content, link = null, eventId = null,
   const def = NOTIFY_TYPES[type] || { setting: null, email: false };
   const settings = getSettings(userId);
   const emailAllowed = Boolean(email && def.email && settings.email_enabled && (!def.setting || settings[def.setting]));
-  const info = db.prepare(`INSERT INTO notifications(user_id,type,title,content,link,event_id,email_status) VALUES (?,?,?,?,?,?,?)`)
-    .run(userId, type, title, content, link, eventId, emailAllowed ? 'pending' : 'not_requested');
+  const targetUser = db.prepare('SELECT school_id FROM users WHERE id=?').get(userId);
+  const info = db.prepare(`INSERT INTO notifications(user_id,school_id,type,title,content,link,event_id,email_status) VALUES (?,?,?,?,?,?,?,?)`)
+    .run(userId, (targetUser && targetUser.school_id) || 1, type, title, content, link, eventId, emailAllowed ? 'pending' : 'not_requested');
   const id = Number(info.lastInsertRowid);
   if (emailAllowed) {
     const user = db.prepare('SELECT email,name FROM users WHERE id=?').get(userId);

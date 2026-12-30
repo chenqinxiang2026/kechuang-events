@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>平台运营后台 · 高校科创赛事软件平台</title>
+  <link rel="icon" href="/emblem.webp" type="image/webp">
+  <link rel="stylesheet" href="/assets/css/app.css">
+  <link rel="stylesheet" href="/assets/css/v7.css">
+</head>
+<body>
+<div class="v7-shell">
+  <aside class="v7-side">
+    <div class="v7-brand">
+      <img src="/emblem.webp" alt="平台标识">
+      <div><b>平台运营后台</b><small>V7.0 · 多高校租户与授权</small></div>
+    </div>
+    <div class="v7-user" id="ptUser"><b>加载中…</b><div class="tiny">正在校验平台管理员身份</div></div>
+    <nav class="v7-nav" id="ptNav" aria-label="平台后台导航">
+      <button type="button" data-tab="overview">平台总览</button>
+      <button type="button" data-tab="schools">学校租户管理</button>
+      <button type="button" data-tab="licenses">软件授权管理</button>
+      <button type="button" data-tab="sync">数据同步中心</button>
+      <button type="button" data-tab="audits">平台操作日志</button>
+      <button type="button" data-tab="settings">平台全局设置</button>
+    </nav>
+    <div class="v7-side-foot">
+      <a href="/">← 返回门户首页</a>
+      <button type="button" id="ptLogout">退出登录</button>
+    </div>
+  </aside>
+  <main class="v7-main">
+    <div class="v7-top">
+      <div><h1 id="ptTitle">平台总览</h1><div class="sub" id="ptSub">多高校租户 · 软件授权 · 功能模块 · 平台运营统计</div></div>
+      <div class="v7-top-actions" id="ptActions"></div>
+    </div>
+    <div id="ptView" class="v7-section"><div class="v7-state">正在加载平台数据…</div></div>
+  </main>
+</div>
+<div id="modalRoot"></div>
+<script src="/assets/js/common.js"></script>
+<script src="/assets/js/platform.js"></script>
+</body>
+</html>

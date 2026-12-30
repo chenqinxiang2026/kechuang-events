@@ -39,8 +39,8 @@ function loadPermissions(roleCodes, schoolId = 1) {
   if (!roleCodes.length) return [];
   const marks = roleCodes.map(() => '?').join(',');
   const base = new Set(db.prepare(`SELECT DISTINCT p.code FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.code IN (${marks}) ORDER BY p.code`).all(...roleCodes).map(x => x.code));
-  // V5：按学校生效的权限策略（allow 增补 / deny 收回）；超级管理员始终拥有全部权限，避免被误配置锁死
-  if (!roleCodes.includes('super_admin')) {
+  // V5：按学校生效的权限策略（allow 增补 / deny 收回）；超级管理员 / 平台超级管理员始终拥有自身全部角色权限，避免被误配置锁死
+  if (!roleCodes.includes('super_admin') && !roleCodes.includes('platform_admin')) {
     const policies = db.prepare(`SELECT role_code, permission_code, effect FROM permission_policies WHERE school_id=? AND role_code IN (${marks})`).all(schoolId, ...roleCodes);
     for (const p of policies) { if (p.effect === 'deny') base.delete(p.permission_code); else base.add(p.permission_code); }
   }
@@ -73,6 +73,7 @@ function getAuthUser(userId) {
     email_verified_at: u.email_verified_at, created_at: u.created_at,
     roles, roleNames, pendingRoles, permissions: loadPermissions(roles, u.school_id || 1), profile,
     collegeScopes, collegeIds, assignments,
+    is_platform_admin: roles.includes('platform_admin'),
     _primaryRole: C.ROLE_PRIORITY.find(c => roleSet.has(c)) || 'student'
   };
 }
@@ -200,12 +201,13 @@ function checkIpRate(ip, key, limit, windowMs) {
 function resetIpRate() { ipHits.clear(); }
 
 /* ---------------- 注册 / 登录 / 重置 / 改密 / 改邮箱 ---------------- */
-function createUser({ email, password, name }) {
+function createUser({ email, password, name, schoolId = 1 }) {
   return tx(() => {
     if (db.prepare('SELECT id FROM users WHERE email=?').get(email)) throw U.conflict('该邮箱已注册');
-    const info = db.prepare('INSERT INTO users(email,password_hash,name,email_verified_at) VALUES (?,?,?,?)').run(email, hashPassword(password), name, now());
+    const sid = Number(schoolId) || 1;
+    const info = db.prepare('INSERT INTO users(email,password_hash,name,email_verified_at,school_id) VALUES (?,?,?,?,?)').run(email, hashPassword(password), name, now(), sid);
     const id = Number(info.lastInsertRowid);
-    db.prepare("INSERT INTO user_profiles(user_id,verify_status) VALUES (?, '待核验')").run(id);
+    db.prepare("INSERT INTO user_profiles(user_id,verify_status,school_id) VALUES (?, '待核验', ?)").run(id, sid);
     const role = db.prepare("SELECT id FROM roles WHERE code='student'").get();
     db.prepare("INSERT INTO user_roles(user_id,role_id,status,apply_note,reviewed_by,reviewed_at,review_note) VALUES (?,?,'approved','注册默认角色',NULL,?, '系统自动授予')").run(id, role.id, now());
     db.prepare('INSERT OR IGNORE INTO notification_settings(user_id) VALUES (?)').run(id);
@@ -213,14 +215,24 @@ function createUser({ email, password, name }) {
   });
 }
 
-async function register({ email: rawEmail, code, password, name, ip = '', ua = '' }) {
+async function register({ email: rawEmail, code, password, name, schoolCode = '', school_id: ignoredSchoolId, ip = '', ua = '' }) {
   const email = U.checkEmail(rawEmail);
   const pwd = U.checkPassword(password);
   const n = U.reqStr(name, 30, '姓名');
   if (db.prepare('SELECT id FROM users WHERE email=?').get(email)) throw U.conflict('该邮箱已注册，请直接登录');
+  // V7：公开注册不信任前端 school_id；仅接受公开学校代码（须为启用中的学校）或默认学校
+  const TEN = require('./tenant.cjs');
+  let school = null;
+  if (schoolCode) {
+    school = TEN.getSchoolByCode(schoolCode);
+    if (!school) throw U.notFound('学校不存在');
+  } else school = TEN.defaultSchool();
+  if (!school || school.status !== 'active') throw U.forbidden('该学校已停用，暂不接受注册');
+  TEN.assertModule(school.id, 'email_login');
+  TEN.assertUserLimit(school.id);
   verifyCode(email, 'register', code, ip);
-  const id = createUser({ email, password: pwd, name: n });
-  writeAudit({ actor: { id, roles: ['student'] }, action: 'user_registered', targetType: 'user', targetId: id, newState: 'active', detail: email, ip });
+  const id = createUser({ email, password: pwd, name: n, schoolId: school.id });
+  writeAudit({ actor: { id, roles: ['student'], school_id: school.id }, action: 'user_registered', targetType: 'user', targetId: id, newState: 'active', detail: `${email} @ ${school.code}`, ip, schoolId: school.id });
   notifyUser(id, { type: 'welcome', title: '欢迎使用科创赛事中心', content: `你好，${n}！账号已注册成功。请先完善个人资料（学号/学院/专业在对接学籍系统前会标注“待核验”），即可在赛事详情中收藏或报名。`, link: '/space#/profile' });
   // 该邮箱若已有待接受的团队邀请，发送站内提示
   const invs = db.prepare("SELECT ti.id, t.name, t.event_id FROM team_invitations ti JOIN teams t ON t.id=ti.team_id WHERE ti.invitee_email=? AND ti.status='pending'").all(email);
@@ -229,6 +241,14 @@ async function register({ email: rawEmail, code, password, name, ip = '', ua = '
   return { user: getAuthUser(id), session, pendingInvitations: invs.length };
 }
 
+function assertSchoolUsable(user) {
+  if (!user) return;
+  const roles = loadUserRoles(user.id).filter(r => r.status === 'approved').map(r => r.code);
+  const assignments = db.prepare("SELECT role_code FROM role_assignments WHERE user_id=? AND status='active'").all(user.id).map(r => r.role_code);
+  if (roles.includes('platform_admin') || assignments.includes('platform_admin')) return;
+  const school = db.prepare('SELECT id, name, status FROM schools WHERE id=?').get(user.school_id || 1);
+  if (school && school.status !== 'active') throw new U.HttpError(403, '所在学校已停用，账号暂不可用，请联系平台管理员', { code: 'SCHOOL_DISABLED' });
+}
 function checkLock(user) {
   if (user.locked_until && user.locked_until > now()) {
     const secs = Math.max(1, Math.ceil((Date.parse(user.locked_until.replace(' ', 'T') + 'Z') - Date.now()) / 1000));
@@ -256,6 +276,7 @@ async function loginPassword({ email: rawEmail, password, ip = '', ua = '' }) {
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
   if (!user) { writeAudit({ action: 'login_failed', targetType: 'email', targetId: email, detail: 'account_not_found', ip }); throw U.unauthorized('邮箱或密码错误'); }
   if (user.status !== 'active') throw U.forbidden('账户已被停用，请联系管理员');
+  assertSchoolUsable(user);
   checkLock(user);
   if (!verifyPassword(password, user.password_hash)) {
     const fails = user.failed_login_count + 1;
@@ -277,6 +298,7 @@ async function loginCode({ email: rawEmail, code, ip = '', ua = '' }) {
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
   if (!user) throw U.unauthorized('邮箱或验证码错误');
   if (user.status !== 'active') throw U.forbidden('账户已被停用，请联系管理员');
+  assertSchoolUsable(user);
   verifyCode(email, 'login', code, ip);
   return finishLogin(user, { ip, ua, method: 'email_code' });
 }

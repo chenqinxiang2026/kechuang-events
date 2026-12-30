@@ -6,7 +6,7 @@ const { notifyUser } = require('./notify.cjs');
 const { destroyUserSessions } = require('./auth.cjs');
 
 const APPLYABLE_ROLES = ['teacher', 'college_admin', 'center_staff', 'center_director', 'super_admin'];
-const ROLE_LABEL = { student: '学生', teacher: '指导教师', college_staff: '学院普通工作人员', college_admin: '学院赛事管理员', college_leader: '学院负责人', center_staff: '赛事中心工作人员', center_director: '赛事中心负责人', super_admin: '超级管理员' };
+const ROLE_LABEL = { student: '学生', teacher: '指导教师', college_staff: '学院普通工作人员', college_admin: '学院赛事管理员', college_leader: '学院负责人', center_staff: '赛事中心工作人员', center_director: '赛事中心负责人', super_admin: '超级管理员', platform_admin: '平台超级管理员', school_admin: '学校管理员' };
 
 /* ---------------- 个人资料 ---------------- */
 function getProfile(userId) {
@@ -45,9 +45,11 @@ function updateProfile(user, input, ip = '') {
 }
 // 管理员核验学籍信息（仅超级管理员 / 赛事中心负责人可核验）
 function verifyProfile(user, targetUserId, note = '', ip = '') {
-  if (!user.roles.some(r => ['super_admin', 'center_director'].includes(r))) throw U.forbidden('没有核验学籍资料的权限');
+  if (!user.roles.some(r => ['super_admin', 'center_director', 'school_admin'].includes(r))) throw U.forbidden('没有核验学籍资料的权限');
   const t = db.prepare('SELECT * FROM user_profiles WHERE user_id=?').get(Number(targetUserId));
   if (!t) throw U.notFound('用户不存在');
+  const tu = db.prepare('SELECT school_id FROM users WHERE id=?').get(t.user_id);
+  if (!tu || (tu.school_id || 1) !== (user.school_id || 1)) throw U.forbidden('无权核验其他学校用户的资料');
   if (!t.student_no || !t.college) throw U.bad('该用户尚未填写学号和学院，不能核验');
   tx(() => {
     db.prepare("UPDATE user_profiles SET verify_status='已核验', verified_by=?, verified_at=datetime('now'), updated_at=datetime('now') WHERE user_id=?").run(user.id, t.user_id);
@@ -85,8 +87,9 @@ function listRoleRequests(user, params = {}) {
   if (!user.permissions.includes('role.review')) throw U.forbidden('没有角色审核权限');
   const q = params.get ? params : new URLSearchParams(params);
   const status = q.get('status') || 'pending';
-  const where = ["ur.status=?"], args = [status];
-  if (!user.roles.includes('super_admin')) { where.push("r.code<>'super_admin'"); }
+  const where = ["ur.status=?", 'u.school_id=?'], args = [status, user.school_id || 1];
+  if (!user.roles.includes('super_admin')) { where.push("r.code NOT IN ('super_admin','platform_admin','school_admin')"); }
+  else { where.push("r.code NOT IN ('platform_admin')"); }
   const rows = db.prepare(`SELECT ur.id, ur.user_id, ur.status, ur.apply_note, ur.review_note, ur.scope_college, ur.created_at, ur.reviewed_at, r.code role_code, r.name role_name,
       u.name user_name, u.email user_email, p.college, p.major, p.student_no
     FROM user_roles ur JOIN roles r ON r.id=ur.role_id JOIN users u ON u.id=ur.user_id LEFT JOIN user_profiles p ON p.user_id=ur.user_id
@@ -95,9 +98,11 @@ function listRoleRequests(user, params = {}) {
 }
 function reviewRoleRequest(user, requestId, input, ip = '') {
   if (!user.permissions.includes('role.review')) throw U.forbidden('没有角色审核权限');
-  const req = db.prepare('SELECT ur.*, r.code role_code, r.name role_name FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.id=?').get(Number(requestId));
+  const req = db.prepare('SELECT ur.*, r.code role_code, r.name role_name, u.school_id target_school_id FROM user_roles ur JOIN roles r ON r.id=ur.role_id JOIN users u ON u.id=ur.user_id WHERE ur.id=?').get(Number(requestId));
   if (!req) throw U.notFound('角色申请不存在');
   if (req.status !== 'pending') throw U.conflict('该申请已处理');
+  if ((req.target_school_id || 1) !== (user.school_id || 1)) throw U.forbidden('无权审批其他学校用户的角色申请');
+  if (['platform_admin', 'school_admin'].includes(req.role_code)) throw U.forbidden('平台超级管理员与学校管理员角色不能通过角色申请审批');
   if (req.role_code === 'super_admin' && !user.roles.includes('super_admin')) throw U.forbidden('只有超级管理员可以审批超级管理员角色');
   if (req.role_code === 'student') throw U.bad('学生角色为注册默认角色，无需审批');
   const action = String(input.action || '');
@@ -146,16 +151,23 @@ function reviewRoleRequest(user, requestId, input, ip = '') {
 function listUsers(user, params = {}) {
   if (!user.permissions.includes('user.manage')) throw U.forbidden('没有用户管理权限');
   const q = params.get ? params : new URLSearchParams(params);
-  const where = ['u.school_id=?'], args = [user.school_id || 1];
+  const where = ['u.school_id=?', "NOT EXISTS (SELECT 1 FROM user_roles urx JOIN roles rx ON rx.id=urx.role_id WHERE urx.user_id=u.id AND rx.code='platform_admin' AND urx.status='approved')"], args = [user.school_id || 1];
   if (q.get('q')) { const kw = '%' + q.get('q').trim() + '%'; where.push('(u.name LIKE ? OR u.email LIKE ? OR p.student_no LIKE ?)'); args.push(kw, kw, kw); }
   if (q.get('status')) { where.push('u.status=?'); args.push(q.get('status')); }
-  if (q.get('role')) { where.push("EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND ur.status='approved' AND r.code=?)"); args.push(q.get('role')); }
-  const rows = db.prepare(`SELECT u.id,u.email,u.name,u.status,u.email_verified_at,u.last_login_at,u.last_login_ip,u.locked_until,u.failed_login_count,u.created_at,
+  if (q.get('role')) { where.push("(EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND ur.status='approved' AND r.code=?) OR EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.user_id=u.id AND ra.status='active' AND ra.role_code=?))"); args.push(q.get('role'), q.get('role')); }
+  const rows = db.prepare(`SELECT u.id,u.email,u.name,u.status,u.school_id,u.email_verified_at,u.last_login_at,u.last_login_ip,u.locked_until,u.failed_login_count,u.created_at,
       p.student_no,p.college,p.major,p.verify_status
     FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE ${where.join(' AND ')} ORDER BY u.id DESC LIMIT 300`).all(...args);
-  const roleRows = db.prepare("SELECT ur.user_id, r.code, r.name, ur.scope_college FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.status='approved'").all();
+  const ids = rows.map(r => r.id);
+  const marks = ids.length ? ids.map(() => '?').join(',') : 'NULL';
+  const roleRows = db.prepare(`SELECT ur.user_id, r.code, r.name, ur.scope_college FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.status='approved' AND ur.user_id IN (${marks})`).all(...ids);
+  const assignRows = db.prepare(`SELECT ra.user_id, ra.role_code code, r.name, CASE WHEN ra.college_id IS NOT NULL THEN (SELECT name FROM colleges WHERE id=ra.college_id) ELSE NULL END scope_college
+    FROM role_assignments ra JOIN roles r ON r.code=ra.role_code WHERE ra.status='active' AND ra.user_id IN (${marks})`).all(...ids);
   const byUser = {};
-  for (const r of roleRows) (byUser[r.user_id] ||= []).push(r);
+  for (const r of [...roleRows, ...assignRows]) {
+    const list = (byUser[r.user_id] ||= []);
+    if (!list.some(x => x.code === r.code)) list.push({ code: r.code, name: r.name, scope_college: r.scope_college || null });
+  }
   return rows.map(r => ({ ...r, roles: byUser[r.id] || [], locked: Boolean(r.locked_until && r.locked_until > now()) }));
 }
 function setUserStatus(user, targetId, status, ip = '') {
@@ -164,7 +176,8 @@ function setUserStatus(user, targetId, status, ip = '') {
   const id = Number(targetId);
   if (id === user.id) throw U.bad('不能修改自己的账户状态');
   const t = db.prepare('SELECT * FROM users WHERE id=?').get(id);
-  if (!t) throw U.notFound('用户不存在');
+  if (!t || (t.school_id || 1) !== (user.school_id || 1)) throw U.notFound('用户不存在');
+  if (db.prepare("SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND ur.status='approved' AND r.code='platform_admin'").get(id) || db.prepare("SELECT 1 FROM role_assignments WHERE user_id=? AND role_code='platform_admin' AND status='active'").get(id)) throw U.forbidden('不能通过学校用户管理接口修改平台超级管理员账户');
   tx(() => {
     db.prepare("UPDATE users SET status=?, updated_at=datetime('now') WHERE id=?").run(status, id);
     writeAudit({ actor: user, action: status === 'disabled' ? 'user_disabled' : 'user_enabled', targetType: 'user', targetId: id, oldState: t.status, newState: status, ip });
@@ -175,7 +188,8 @@ function setUserStatus(user, targetId, status, ip = '') {
 function unlockUser(user, targetId, ip = '') {
   if (!user.permissions.includes('user.manage')) throw U.forbidden('没有用户管理权限');
   const t = db.prepare('SELECT * FROM users WHERE id=?').get(Number(targetId));
-  if (!t) throw U.notFound('用户不存在');
+  if (!t || (t.school_id || 1) !== (user.school_id || 1)) throw U.notFound('用户不存在');
+  if (db.prepare("SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND ur.status='approved' AND r.code='platform_admin'").get(t.id) || db.prepare("SELECT 1 FROM role_assignments WHERE user_id=? AND role_code='platform_admin' AND status='active'").get(t.id)) throw U.forbidden('不能通过学校用户管理接口解锁平台超级管理员账户');
   db.prepare('UPDATE users SET failed_login_count=0, locked_until=NULL WHERE id=?').run(t.id);
   writeAudit({ actor: user, action: 'user_unlocked', targetType: 'user', targetId: t.id, oldState: t.locked_until ? 'locked' : 'normal', newState: 'normal', ip });
   return { ok: true };
@@ -204,22 +218,23 @@ function removeFavorite(user, eventId, ip = '') {
 /* ---------------- 工作台总览（按学院隔离） ---------------- */
 function overview(user) {
   if (!user.permissions.includes('dashboard.view')) throw U.forbidden('没有工作台查看权限');
-  const all = user.roles.some(r => ['center_staff', 'center_director', 'super_admin'].includes(r));
+  const all = user.roles.some(r => ['center_staff', 'center_director', 'super_admin', 'school_admin'].includes(r));
+  const sid = user.school_id || 1;
   const scopes = user.collegeScopes || [];
-  const whereReg = [], argsReg = [];
-  const whereAward = [], argsAward = [];
+  const whereReg = ['r.school_id=?'], argsReg = [sid];
+  const whereAward = ['a.school_id=?'], argsAward = [sid];
   if (!all) {
     if (!scopes.length) return { scope: [], registrations: { total: 0 }, awards: { pending: 0 }, teams: 0, events: 0 };
     const marks = scopes.map(() => '?').join(',');
     whereReg.push("trim(coalesce(p.college,'')) IN (" + marks + ")"); argsReg.push(...scopes);
     whereAward.push("trim(coalesce(p.college,'')) IN (" + marks + ")"); argsAward.push(...scopes);
   }
-  const where = (extra) => 'WHERE ' + [...whereReg, extra].join(' AND ');
-  const regCounts = db.prepare(`SELECT r.status, count(*) n FROM competition_registrations r JOIN users u ON u.id=r.user_id LEFT JOIN user_profiles p ON p.user_id=r.user_id ${where('1=1')} GROUP BY r.status`).all(...argsReg);
+  const where = (whereList, extra) => 'WHERE ' + [...whereList, extra].join(' AND ');
+  const regCounts = db.prepare(`SELECT r.status, count(*) n FROM competition_registrations r JOIN users u ON u.id=r.user_id LEFT JOIN user_profiles p ON p.user_id=r.user_id ${where(whereReg, '1=1')} GROUP BY r.status`).all(...argsReg);
   const registrations = { total: 0, draft: 0, pending_submit: 0, pending_review: 0, approved: 0, returned: 0, cancelled: 0, completed: 0 };
   for (const r of regCounts) { registrations[r.status] = r.n; registrations.total += r.n; }
-  const awardsPending = db.prepare(`SELECT count(*) n FROM awards a JOIN users u ON u.id=a.user_id LEFT JOIN user_profiles p ON p.user_id=a.user_id ${where("a.status='self_reported'")}`).get(...argsAward).n;
-  const teams = all ? db.prepare("SELECT count(*) n FROM teams WHERE status='active'").get().n : db.prepare(`SELECT count(DISTINCT t.id) n FROM teams t JOIN team_members tm ON tm.team_id=t.id JOIN user_profiles p ON p.user_id=tm.user_id WHERE t.status='active' AND trim(coalesce(p.college,'')) IN (` + scopes.map(() => '?').join(',') + ')').get(...scopes).n;
+  const awardsPending = db.prepare(`SELECT count(*) n FROM awards a JOIN users u ON u.id=a.user_id LEFT JOIN user_profiles p ON p.user_id=a.user_id ${where(whereAward, "a.status='self_reported'")}`).get(...argsAward).n;
+  const teams = all ? db.prepare("SELECT count(*) n FROM teams WHERE status='active' AND school_id=?").get(sid).n : db.prepare(`SELECT count(DISTINCT t.id) n FROM teams t JOIN team_members tm ON tm.team_id=t.id JOIN user_profiles p ON p.user_id=tm.user_id WHERE t.status='active' AND t.school_id=? AND trim(coalesce(p.college,'')) IN (` + scopes.map(() => '?').join(',') + ')').get(sid, ...scopes).n;
   const events = db.prepare("SELECT count(*) n FROM events WHERE publication='published'").get().n;
   return { scope: all ? '全部学院' : scopes.join('、'), registrations, awards_pending: awardsPending, teams, events };
 }

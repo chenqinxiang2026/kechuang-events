@@ -43,8 +43,14 @@ function publicOps(o) {
     display_start: o.display_start || '', display_end: o.display_end || '', display_scope: o.display_scope || 'all'
   };
 }
-// viewer 为 null 表示未登录访客；V5 按学校归属/学院内部范围过滤可见赛事
-function listPublicEvents(params = {}, viewer = null) {
+// viewer 为 null 表示未登录访客；V5 按学校归属/学院内部范围过滤可见赛事；V7 支持学校独立入口租户视角
+function tenantViewer(viewer, tenantSchoolId) {
+  if (viewer) return viewer;
+  if (tenantSchoolId) return { _anonymousTenant: Number(tenantSchoolId), roles: [], school_id: Number(tenantSchoolId), permissions: [] };
+  return null;
+}
+function listPublicEvents(params = {}, viewer = null, tenantSchoolId = null) {
+  viewer = tenantViewer(viewer, tenantSchoolId);
   const q = params.get ? params : new URLSearchParams(params);
   const args = [];
   const where = ["e.publication='published'"];
@@ -82,7 +88,8 @@ function listPublicEvents(params = {}, viewer = null) {
   return rows;
 }
 
-function getPublicEvent(id, viewer = null) {
+function getPublicEvent(id, viewer = null, tenantSchoolId = null) {
+  viewer = tenantViewer(viewer, tenantSchoolId);
   const e = v2.getEvent(Number(id));
   if (!e || e.publication !== 'published') throw U.notFound('赛事不存在或未发布');
   const o = ops.getEventOps(e.id);

@@ -3,7 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { URL } = require('node:url');
-const { db, now, v2 } = require('./db.cjs');
+const { db, tx, now, v2 } = require('./db.cjs');
 const C = require('./constants.cjs');
 const U = require('./util.cjs');
 const mailer = require('./mailer.cjs');
@@ -25,6 +25,11 @@ const AW5 = require('./awards5.cjs');
 const CK = require('./cockpit.cjs');
 const ANA = require('./analytics.cjs');
 const SET = require('./settings.cjs');
+// ===== V7.0 多高校租户 / 平台运营 / 学校独立空间 =====
+const TEN = require('./tenant.cjs');
+const PLAT = require('./platform.cjs');
+const SCH = require('./school.cjs');
+const AI = require('./ai.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const REPO = path.resolve(ROOT, '..');
@@ -107,9 +112,9 @@ route('POST', '/api/auth/change-password', async (ctx) => auth.changePassword(ct
 route('POST', '/api/auth/change-email', async (ctx) => auth.changeEmail(ctx.user, { ...ctx.body, ip: ctx.ip }), A);
 
 /* ===== 公开信息 ===== */
-route('GET', '/api/meta', async () => ({ categories: v2.categories, levels: ['国家级', '国际', '省级', '校级', '院级', '其他'], scopes: v2.scopes, version: '5.0.0', ...siteInfo() }));
-route('GET', '/api/events', async (ctx) => EV.listPublicEvents(ctx.query, ctx.user), { optionalAuth: true });
-route('GET', '/api/events/:id', async (ctx) => EV.getPublicEvent(ctx.params.id, ctx.user), { optionalAuth: true });
+route('GET', '/api/meta', async () => ({ categories: v2.categories, levels: ['国家级', '国际', '省级', '校级', '院级', '其他'], scopes: v2.scopes, version: '7.0.0', ...siteInfo() }));
+route('GET', '/api/events', async (ctx) => EV.listPublicEvents(ctx.query, ctx.user, ctx.tenantSchoolId), { optionalAuth: true });
+route('GET', '/api/events/:id', async (ctx) => EV.getPublicEvent(ctx.params.id, ctx.user, ctx.tenantSchoolId), { optionalAuth: true });
 
 /* ===== 当前用户 ===== */
 route('GET', '/api/me', async (ctx) => {
@@ -351,10 +356,149 @@ route('GET', '/api/settings/backups/:name', async (ctx) => {
   return { __raw: fs.readFileSync(f.path), contentType: 'application/octet-stream', headers: { 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(f.name) } };
 }, P('settings.manage'));
 
+/* ===== V7.0 平台超级管理员后台：/api/platform/* ===== */
+route('GET', '/api/platform/overview', async (ctx) => PLAT.overview(ctx.user), A);
+route('GET', '/api/platform/stats', async (ctx) => PLAT.stats(ctx.user, ctx.query), A);
+route('GET', '/api/platform/settings', async (ctx) => PLAT.settingsGet(ctx.user), A);
+route('PUT', '/api/platform/settings', async (ctx) => PLAT.settingsUpdate(ctx.user, ctx.body, ctx.ip), A);
+route('GET', '/api/platform/audit-logs', async (ctx) => PLAT.platformAuditLogs(ctx.user, ctx.query), A);
+route('GET', '/api/platform/schools', async (ctx) => PLAT.listSchools(ctx.user, ctx.query), A);
+route('POST', '/api/platform/schools', async (ctx) => PLAT.createSchool(ctx.user, ctx.body, ctx.ip), A);
+route('GET', '/api/platform/schools/:id', async (ctx) => PLAT.getSchoolDetail(ctx.user, Number(ctx.params.id)), A);
+route('PUT', '/api/platform/schools/:id', async (ctx) => PLAT.updateSchool(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('POST', '/api/platform/schools/:id/status', async (ctx) => PLAT.setSchoolStatus(ctx.user, Number(ctx.params.id), ctx.body.status, ctx.ip), A);
+route('GET', '/api/platform/schools/:id/admins', async (ctx) => PLAT.listAdmins(ctx.user, Number(ctx.params.id)), A);
+route('POST', '/api/platform/schools/:id/admins', async (ctx) => PLAT.assignAdmin(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('DELETE', '/api/platform/schools/:id/admins/:userId', async (ctx) => PLAT.removeAdmin(ctx.user, Number(ctx.params.id), Number(ctx.params.userId), ctx.ip), A);
+route('GET', '/api/platform/schools/:id/onboarding', async (ctx) => PLAT.onboardingState(Number(ctx.params.id)), A);
+route('POST', '/api/platform/schools/:id/onboarding/check-isolation', async (ctx) => {
+  if (!ctx.user.permissions.includes('platform.manage')) throw U.forbidden('没有平台管理权限');
+  const s = TEN.getSchool(Number(ctx.params.id));
+  if (!s) throw U.notFound('学校不存在');
+  const one = (label, sql, ...args) => { const n = db.prepare(sql).get(...args).n || 0; return { key: label, passed: n === 0, violations: n }; };
+  const checks = [
+    one('notifications_school', 'SELECT count(*) n FROM notifications n JOIN users u ON u.id=n.user_id WHERE n.school_id<>coalesce(u.school_id,1)'),
+    one('registrations_school', 'SELECT count(*) n FROM competition_registrations r JOIN users u ON u.id=r.user_id WHERE r.school_id<>coalesce(u.school_id,1)'),
+    one('teams_school', 'SELECT count(*) n FROM teams t JOIN users u ON u.id=t.captain_user_id WHERE t.school_id<>coalesce(u.school_id,1)'),
+    one('role_assignments_school', 'SELECT count(*) n FROM role_assignments ra JOIN users u ON u.id=ra.user_id WHERE ra.school_id<>coalesce(u.school_id,1)'),
+    one('plans_school', 'SELECT count(*) n FROM preparation_plans p JOIN users u ON u.id=p.user_id WHERE p.school_id<>coalesce(u.school_id,1)'),
+    one('knowledge_school', 'SELECT count(*) n FROM knowledge_documents k JOIN users u ON u.id=k.owner_user_id WHERE k.school_id<>coalesce(u.school_id,1)'),
+    one('school_admin_cross', 'SELECT count(*) n FROM role_assignments ra JOIN users u ON u.id=ra.user_id WHERE ra.role_code=? AND ra.school_id<>coalesce(u.school_id,1)', 'school_admin'),
+    one('orphan_modules', 'SELECT count(*) n FROM school_modules m LEFT JOIN schools s ON s.id=m.school_id WHERE s.id IS NULL'),
+    one('student_profile_school', 'SELECT count(*) n FROM user_profiles p JOIN users u ON u.id=p.user_id WHERE p.school_id IS NOT NULL AND p.school_id<>coalesce(u.school_id,1)')
+  ];
+  const passed = checks.every(c => c.passed);
+  const result = { passed, checks, checked_at: now(), checked_by: ctx.user.id, school_code: s.code };
+  const onb = db.prepare('SELECT steps_json FROM school_onboarding WHERE school_id=?').get(s.id);
+  const steps = { ...U.jsonParse((onb && onb.steps_json) || '{}', {}), isolation_checked: true };
+  tx(() => {
+    db.prepare("UPDATE school_onboarding SET isolation_checked_at=datetime('now'), isolation_result=?, steps_json=?, updated_at=datetime('now') WHERE school_id=?").run(JSON.stringify(result), JSON.stringify(steps), s.id);
+    writeAudit({ actor: ctx.user, action: 'onboarding_isolation_checked', targetType: 'school', targetId: s.id, newState: passed ? 'passed' : 'failed', detail: JSON.stringify(checks), ip: ctx.ip, schoolId: s.id });
+  });
+  return { ok: true, ...result, onboarding: PLAT.onboardingState(s.id) };
+}, A);
+route('POST', '/api/platform/schools/:id/onboarding/complete', async (ctx) => {
+  if (!ctx.user.permissions.includes('platform.manage')) throw U.forbidden('没有平台管理权限');
+  const s = TEN.getSchool(Number(ctx.params.id));
+  if (!s) throw U.notFound('学校不存在');
+  const st = PLAT.onboardingState(s.id);
+  if (st.missing_required.length) throw new U.HttpError(400, `开通流程尚未完成，缺少步骤：${st.missing_required.join('、')}`, { code: 'ONBOARDING_INCOMPLETE', missing: st.missing_required, onboarding: st });
+  tx(() => {
+    const steps = { ...st.steps, completed: true };
+    db.prepare("UPDATE school_onboarding SET status='completed', completed_by=?, completed_at=datetime('now'), steps_json=?, updated_at=datetime('now') WHERE school_id=?").run(ctx.user.id, JSON.stringify(steps), s.id);
+    writeAudit({ actor: ctx.user, action: 'platform_school_onboarding_completed', targetType: 'school', targetId: s.id, newState: 'completed', detail: `${s.code} ${s.name} 开通流程完成`, ip: ctx.ip, schoolId: s.id });
+  });
+  return { ok: true, onboarding: PLAT.onboardingState(s.id) };
+}, A);
+route('GET', '/api/platform/schools/:id/domains', async (ctx) => PLAT.domainList(ctx.user, Number(ctx.params.id)), A);
+route('POST', '/api/platform/schools/:id/domains', async (ctx) => PLAT.domainAdd(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('POST', '/api/platform/schools/:id/domains/:domainId/verify', async (ctx) => PLAT.domainVerify(ctx.user, Number(ctx.params.id), Number(ctx.params.domainId), ctx.ip), A);
+route('POST', '/api/platform/schools/:id/domains/:domainId/primary', async (ctx) => PLAT.domainSetPrimary(ctx.user, Number(ctx.params.id), Number(ctx.params.domainId), ctx.ip), A);
+route('DELETE', '/api/platform/schools/:id/domains/:domainId', async (ctx) => PLAT.domainDelete(ctx.user, Number(ctx.params.id), Number(ctx.params.domainId), ctx.ip), A);
+route('GET', '/api/platform/schools/:id/modules', async (ctx) => PLAT.modulesGet(ctx.user, Number(ctx.params.id)), A);
+route('PUT', '/api/platform/schools/:id/modules', async (ctx) => PLAT.modulesSet(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('GET', '/api/platform/schools/:id/auth-configs', async (ctx) => PLAT.authConfigsGet(ctx.user, Number(ctx.params.id)), A);
+route('PUT', '/api/platform/schools/:id/auth-configs/:protocol', async (ctx) => PLAT.authConfigSave(ctx.user, Number(ctx.params.id), ctx.params.protocol, ctx.body, ctx.ip), A);
+route('POST', '/api/platform/schools/:id/sync/preview', async (ctx) => PLAT.syncPreview(ctx.user, Number(ctx.params.id), ctx.body), A);
+route('POST', '/api/platform/schools/:id/sync/run', async (ctx) => PLAT.syncRun(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('GET', '/api/platform/licenses/export', async (ctx) => {
+  const r = PLAT.exportLicenses(ctx.user, ctx.query);
+  return { __raw: r.csv, contentType: 'text/csv; charset=utf-8', headers: { 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(r.filename) } };
+}, A);
+route('GET', '/api/platform/licenses/history', async (ctx) => PLAT.licenseHistory(ctx.user, ctx.query), A);
+route('GET', '/api/platform/licenses', async (ctx) => PLAT.listLicenses(ctx.user, ctx.query), A);
+route('POST', '/api/platform/licenses', async (ctx) => PLAT.createLicense(ctx.user, ctx.body, ctx.ip), A);
+route('GET', '/api/platform/licenses/:id/history', async (ctx) => PLAT.licenseHistory(ctx.user, new URLSearchParams({ license_id: ctx.params.id })), A);
+route('PUT', '/api/platform/licenses/:id', async (ctx) => PLAT.updateLicense(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('POST', '/api/platform/licenses/:id/extend', async (ctx) => PLAT.transitionLicense(ctx.user, Number(ctx.params.id), 'extend', ctx.body, ctx.ip), A);
+route('POST', '/api/platform/licenses/:id/pause', async (ctx) => PLAT.transitionLicense(ctx.user, Number(ctx.params.id), 'pause', ctx.body, ctx.ip), A);
+route('POST', '/api/platform/licenses/:id/resume', async (ctx) => PLAT.transitionLicense(ctx.user, Number(ctx.params.id), 'resume', ctx.body, ctx.ip), A);
+route('POST', '/api/platform/licenses/:id/terminate', async (ctx) => PLAT.transitionLicense(ctx.user, Number(ctx.params.id), 'terminate', ctx.body, ctx.ip), A);
+route('GET', '/api/platform/sync-jobs', async (ctx) => PLAT.syncJobs(ctx.user, ctx.query), A);
+route('GET', '/api/platform/sync-jobs/:id', async (ctx) => PLAT.syncJobDetail(ctx.user, Number(ctx.params.id)), A);
+route('POST', '/api/platform/sync-jobs/:id/retry', async (ctx) => PLAT.syncRetry(ctx.user, Number(ctx.params.id), ctx.ip), A);
+route('GET', '/api/platform/sync-schedules', async (ctx) => PLAT.schedulesList(ctx.user, ctx.query), A);
+route('POST', '/api/platform/sync-schedules', async (ctx) => PLAT.scheduleSave(ctx.user, ctx.body, null, ctx.ip), A);
+route('PUT', '/api/platform/sync-schedules/:id', async (ctx) => PLAT.scheduleSave(ctx.user, ctx.body, Number(ctx.params.id), ctx.ip), A);
+route('DELETE', '/api/platform/sync-schedules/:id', async (ctx) => PLAT.scheduleDelete(ctx.user, Number(ctx.params.id), ctx.ip), A);
+route('POST', '/api/platform/sync-schedules/:id/run', async (ctx) => PLAT.scheduleRunNow(ctx.user, Number(ctx.params.id), ctx.ip), A);
+
+/* ===== V7.0 学校管理员后台：/api/school/*（始终使用登录态学校，不接收前端 school_id） ===== */
+route('GET', '/api/school/overview', async (ctx) => SCH.overview(ctx.user), A);
+route('GET', '/api/school/branding', async (ctx) => SCH.brandingGet(ctx.user), A);
+route('PUT', '/api/school/branding', async (ctx) => SCH.brandingUpdate(ctx.user, ctx.body, ctx.ip), A);
+route('POST', '/api/school/logo', async (ctx) => {
+  const buf = await rawBody(ctx.req, 2 * 1024 * 1024 + 1024);
+  const mime = String(ctx.query.get('mime') || ctx.req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  return SCH.logoUpload(ctx.user, { buffer: buf, mime, name: ctx.query.get('name') || 'logo' }, ctx.ip);
+}, A);
+route('GET', '/api/school/license', async (ctx) => SCH.licenseView(ctx.user), A);
+route('GET', '/api/school/modules', async (ctx) => SCH.modulesView(ctx.user), A);
+route('GET', '/api/school/ai-usage', async (ctx) => SCH.aiUsage(ctx.user), A);
+route('GET', '/api/school/auth-configs', async (ctx) => SCH.authConfigsView(ctx.user), A);
+route('PUT', '/api/school/info', async (ctx) => SCH.schoolInfo(ctx.user, ctx.body, ctx.ip), A);
+route('GET', '/api/school/audit-logs', async (ctx) => SCH.auditLogs(ctx.user, ctx.query), A);
+
+/* ===== V7.0 公开学校独立空间：/api/public/* ===== */
+route('GET', '/api/public/tenant', async (ctx) => {
+  const byHost = TEN.findPublicSchoolByHost(ctx.req.headers.host);
+  let school = byHost;
+  if (!school && ctx.query.get('school_code')) { const s = TEN.getSchoolByCode(ctx.query.get('school_code')); if (s && s.status === 'active') school = s; }
+  if (!school) return { school: null, source: byHost ? 'host' : 'none', platform: { name: TEN.platformName(), base_domain: TEN.baseDomain() } };
+  return { school: SCH.publicSchool(school.code), source: byHost ? 'host' : 'query' };
+});
+route('GET', '/api/public/schools/:code', async (ctx) => ({ school: SCH.publicSchool(ctx.params.code) }));
+route('GET', '/api/public/schools/:code/announcements', async (ctx) => {
+  const s = TEN.getSchoolByCode(ctx.params.code);
+  if (!s || s.status !== 'active') throw U.notFound('学校不存在或已停用');
+  return SCH.publicAnnouncements(s.id, ctx.query);
+});
+route('GET', '/api/public/schools/:code/logo', async (ctx) => {
+  const s = TEN.getSchoolByCode(ctx.params.code);
+  if (!s || s.status !== 'active') throw U.notFound('学校不存在或已停用');
+  const row = db.prepare('SELECT logo_stored, logo_mime FROM school_branding WHERE school_id=?').get(s.id);
+  if (!row || !row.logo_stored) throw U.notFound('该校尚未上传 Logo');
+  ctx.file = { stored: row.logo_stored, name: `logo-${s.code}`, mime: row.logo_mime || 'image/png' };
+  return null;
+});
+
+/* ===== V7.0 学校级 AI 数据：/api/ai/* ===== */
+route('GET', '/api/ai/preparation-plans', async (ctx) => AI.listPlans(ctx.user, ctx.query), A);
+route('POST', '/api/ai/preparation-plans', async (ctx) => AI.createPlan(ctx.user, ctx.body, ctx.ip), A);
+route('GET', '/api/ai/preparation-plans/:id', async (ctx) => ({ plan: AI.getPlan(ctx.user, Number(ctx.params.id)) }), A);
+route('PUT', '/api/ai/preparation-plans/:id', async (ctx) => AI.updatePlan(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('DELETE', '/api/ai/preparation-plans/:id', async (ctx) => AI.deletePlan(ctx.user, Number(ctx.params.id), ctx.ip), A);
+route('GET', '/api/ai/knowledge-documents', async (ctx) => AI.listKnowledge(ctx.user, ctx.query), A);
+route('POST', '/api/ai/knowledge-documents', async (ctx) => AI.createKnowledge(ctx.user, ctx.body, ctx.ip), A);
+route('GET', '/api/ai/knowledge-documents/:id', async (ctx) => ({ document: AI.getKnowledge(ctx.user, Number(ctx.params.id)) }), A);
+route('PUT', '/api/ai/knowledge-documents/:id', async (ctx) => AI.updateKnowledge(ctx.user, Number(ctx.params.id), ctx.body, ctx.ip), A);
+route('DELETE', '/api/ai/knowledge-documents/:id', async (ctx) => AI.deleteKnowledge(ctx.user, Number(ctx.params.id), ctx.ip), A);
+
 /* ---------------- 静态资源 ---------------- */
-const PAGES = { '/': 'index.html', '/index.html': 'index.html', '/space': 'space.html', '/space/': 'space.html', '/space.html': 'space.html' };
+const PAGES = { '/': 'index.html', '/index.html': 'index.html', '/space': 'space.html', '/space/': 'space.html', '/space.html': 'space.html', '/platform': 'platform.html', '/platform/': 'platform.html', '/platform.html': 'platform.html' };
 function serveStatic(req, res, pathname) {
   let rel = PAGES[pathname];
+  if (!rel && /^\/s\/[A-Za-z0-9_-]{2,20}\/?$/.test(pathname)) rel = 'school.html';
   if (!rel && pathname === '/emblem.webp') return sendRepoFile(res, 'emblem.webp', 'image/webp');
   if (!rel && pathname.startsWith('/assets/')) rel = pathname.slice(1).replace(/^assets\//, '');
   if (!rel) return false;
@@ -382,10 +526,76 @@ function sameOrigin(req) {
   try { return new URL(origin).host === req.headers.host; } catch { return false; }
 }
 
+/* ===== V7.0 租户上下文、软件授权与功能模块拦截（仅依据登录上下文 school_id，不信任前端传入 school_id） ===== */
+function v7LicenseExempt(pathname, method) {
+  if (pathname.startsWith('/api/auth/')) return true;
+  if (pathname === '/api/me') return true;
+  if (pathname.startsWith('/api/public/')) return true;
+  if (pathname === '/api/school/license' || pathname === '/api/school/overview' || pathname === '/api/school/modules' || pathname === '/api/school/auth-configs') return true;
+  if (pathname === '/api/school/branding' && (method === 'GET' || method === 'HEAD')) return true;
+  if (pathname === '/api/school/ai-usage' && (method === 'GET' || method === 'HEAD')) return true;
+  if (pathname.startsWith('/api/announcements') && (method === 'GET' || method === 'HEAD')) return true;
+  if (pathname === '/api/public/tenant') return true;
+  return false;
+}
+function v7ModuleFor(pathname) {
+  // 文件类资源
+  if (pathname.startsWith('/api/attachments') || pathname.startsWith('/api/guidance-files')) return 'files';
+  if (/^\/api\/me\/awards\/[^/]+\/certificate$/.test(pathname)) return 'files';
+  if (/^\/api\/review\/awards\/[^/]+\/certificate$/.test(pathname)) return 'files';
+  if (/^\/api\/announcements\/[^/]+\/attachment$/.test(pathname)) return 'files';
+  if (/^\/api\/college\/submissions\/[^/]+\/attachment$/.test(pathname)) return 'files';
+  // 赛事大厅 / 赛事库
+  if (pathname === '/api/events' || (pathname.startsWith('/api/events/') && !pathname.endsWith('/favorite'))) return 'events_hall';
+  if (pathname.startsWith('/api/admin/events') || pathname.startsWith('/api/admin/ops/events') || pathname.startsWith('/api/admin/submissions') || pathname.startsWith('/api/college/submissions') || pathname === '/api/college/workspace') return 'school_events';
+  // AI（服务层也会二次校验）
+  if (pathname.startsWith('/api/ai/preparation-plans')) return 'ai_prep';
+  if (pathname.startsWith('/api/ai/knowledge-documents')) return 'ai_assistant';
+  // 报名 / 团队 / 指导 / 获奖
+  if (pathname.startsWith('/api/registrations') || pathname === '/api/me/registrations' || pathname.startsWith('/api/review/registrations')) return 'registration';
+  if (pathname === '/api/me/awards' || pathname.startsWith('/api/review/awards') || pathname.startsWith('/api/admin/awards') || pathname.startsWith('/api/college/awards')) return 'awards';
+  if (pathname.startsWith('/api/teams') || pathname.startsWith('/api/invitations') || pathname === '/api/me/teams' || pathname === '/api/me/invitations') return 'teams';
+  if (pathname.startsWith('/api/teacher/guidance') || pathname.startsWith('/api/guidance')) return 'guidance';
+  // 公告 / 通知 / 学院组织 / 统计
+  if (pathname.startsWith('/api/announcements') || pathname.startsWith('/api/admin/announcements')) return 'announcements';
+  if (pathname === '/api/me/notifications' || pathname === '/api/me/notification-settings' || pathname.startsWith('/api/me/notifications/') || pathname === '/api/admin/remind') return 'email_notify';
+  if (pathname.startsWith('/api/org/colleges') || pathname.startsWith('/api/org/majors') || pathname.startsWith('/api/org/classes')) return 'college_manage';
+  if (pathname.startsWith('/api/stats') || pathname.startsWith('/api/cockpit')) return 'analytics';
+  return null;
+}
+function enforceV7(user, pathname, method, host) {
+  if (!user) return;
+  if (TEN.isPlatformAdmin(user)) {
+    // 平台超级管理员仅用于平台运营后台，不默认访问任何学校内部业务数据
+    if (pathname.startsWith('/api/platform/') || pathname.startsWith('/api/auth/') || pathname === '/api/me' || pathname === '/api/meta' || pathname.startsWith('/api/public/')) return;
+    throw new U.HttpError(403, '平台超级管理员账号仅用于平台运营后台，不访问学校内部业务数据', { code: 'PLATFORM_SCOPE_ONLY' });
+  }
+  const school = TEN.getSchool(user.school_id || 1);
+  if (!school) return;
+  if (pathname !== '/api/auth/logout' && school.status !== 'active') {
+    throw new U.HttpError(403, '所在学校已停用，暂不可访问学校空间', { code: 'SCHOOL_DISABLED' });
+  }
+  const exempt = v7LicenseExempt(pathname, method);
+  if (!exempt) TEN.assertLicense(school.id);
+  const mod = v7ModuleFor(pathname);
+  if (mod) {
+    // 授权已失效的公开只读接口不因模块开关失活而阻断；授权正常时模块开关仍须生效
+    if (!exempt) TEN.assertModule(school.id, mod);
+    else if (TEN.licenseState(school.id).ok) TEN.assertModule(school.id, mod);
+  }
+}
+
 async function handle(req, res) {
   const u = new URL(req.url, 'http://localhost');
-  const pathname = decodeURIComponent(u.pathname);
+  let pathname = u.pathname;
+  try { pathname = decodeURIComponent(u.pathname); } catch { pathname = u.pathname; }
   const headers = baseHeaders();
+  // V7：租户解析（仅依据已验证 Host / 路径 / 查询参数，供公开页面与公开接口使用）
+  let tenantSchool = null;
+  try {
+    const tr = TEN.resolveRequestTenant(req, pathname, u.searchParams);
+    tenantSchool = tr.school || null;
+  } catch { tenantSchool = null; }
 
   if (req.method === 'GET' && !pathname.startsWith('/api/')) {
     if (serveStatic(req, res, pathname)) return;
@@ -414,7 +624,7 @@ async function handle(req, res) {
   }
   const ip = U.clientIp(req), ua = String(req.headers['user-agent'] || '');
   const setCookies = [];
-  const ctx = { req, res, url: u, query: u.searchParams, params, body: {}, user, session, ip, ua, setCookie: c => setCookies.push(c), file: null };
+  const ctx = { req, res, url: u, query: u.searchParams, params, body: {}, user, session, ip, ua, setCookie: c => setCookies.push(c), file: null, tenant: tenantSchool, tenantSchoolId: tenantSchool ? tenantSchool.id : null };
 
   try {
     if (!sameOrigin(req)) throw U.forbidden('跨站请求被拒绝');
@@ -430,6 +640,8 @@ async function handle(req, res) {
         if (csrf !== session.csrf_token) throw U.forbidden('CSRF 校验失败，请刷新页面后重试');
       }
     }
+    // V7：登录态学校停用 / 软件授权状态 / 功能模块开关拦截（仅依据登录上下文的 school_id）
+    if (pathname.startsWith('/api/')) enforceV7(user, pathname, req.method, req.headers.host);
     const result = await matched.handler(ctx);
     if (ctx.file) {
       res.writeHead(200, {

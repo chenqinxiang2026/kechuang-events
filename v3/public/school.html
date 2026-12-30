@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>学校独立空间 · 科创赛事中心</title>
+  <link rel="icon" href="/emblem.webp" type="image/webp">
+  <link rel="stylesheet" href="/assets/css/app.css">
+  <link rel="stylesheet" href="/assets/css/v7.css">
+  <link rel="stylesheet" href="/assets/css/school.css">
+</head>
+<body class="v7-public">
+<header class="v7p-header">
+  <div class="v7p-brand">
+    <img id="schLogo" class="v7p-logo" src="/emblem.webp" alt="学校标识">
+    <div><b id="schName">学校独立空间</b><small id="schEnglish">加载中…</small></div>
+  </div>
+  <nav class="v7p-nav" aria-label="学校空间导航">
+    <a href="#events">校内赛事</a>
+    <a href="#announcements">学校公告</a>
+    <a href="/space" id="schSpaceLink">登录工作台</a>
+    <a href="/space#/school-admin" id="schAdminLink" style="display:none">学校管理后台 →</a>
+  </nav>
+</header>
+<section class="v7p-hero">
+  <div class="v7p-hero-inner">
+    <div>
+      <h1 id="schHeroTitle">学校独立空间</h1>
+      <p id="schHeroSub">正在加载学校信息…</p>
+      <div class="v7p-hero-meta" id="schHeroMeta"></div>
+    </div>
+    <div class="v7p-stats" id="schStats"></div>
+  </div>
+</section>
+<main class="v7p-main">
+  <div id="schNotice"></div>
+  <section class="v7p-card" id="events">
+    <h2>校内赛事</h2>
+    <div id="schEvents" class="v7p-events"><div class="v7p-empty">正在加载赛事…</div></div>
+  </section>
+  <section class="v7p-card" id="announcements">
+    <h2>学校公告</h2>
+    <div id="schAnnouncements" class="v7p-ann"><div class="v7p-empty">正在加载公告…</div></div>
+  </section>
+</main>
+<footer class="v7p-footer" id="schFooter">科创赛事中心 · 多高校独立空间</footer>
+<script src="/assets/js/common.js"></script>
+<script src="/assets/js/school.js"></script>
+</body>
+</html>

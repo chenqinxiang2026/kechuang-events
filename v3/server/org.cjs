@@ -11,7 +11,7 @@ const CODE_RE = /^[A-Za-z0-9_-]{2,20}$/;
 
 /* ======================= 范围解析 ======================= */
 function isSchoolWide(user) {
-  return Boolean(user && user.roles && user.roles.some(r => ['center_staff', 'center_director', 'super_admin'].includes(r)));
+  return Boolean(user && user.roles && user.roles.some(r => ['center_staff', 'center_director', 'super_admin', 'school_admin'].includes(r)));
 }
 function getSchool(id) { return db.prepare('SELECT * FROM schools WHERE id=?').get(Number(id)); }
 function defaultSchool() { return db.prepare('SELECT * FROM schools WHERE is_default=1 ORDER BY id LIMIT 1').get() || db.prepare('SELECT * FROM schools ORDER BY id LIMIT 1').get(); }
@@ -79,7 +79,7 @@ function viewerCollegeIds(user) {
 
 /* ======================= 学校（租户） ======================= */
 function listSchools(user) {
-  if (!user.permissions.includes('tenant.manage') && !user.permissions.includes('school.manage')) throw U.forbidden('没有学校管理权限');
+  if (!user.permissions.includes('tenant.manage') && !user.permissions.includes('school.manage') && !user.permissions.includes('platform.manage')) throw U.forbidden('没有学校管理权限');
   const rows = db.prepare('SELECT * FROM schools ORDER BY is_default DESC, id').all();
   return rows.map(s => ({
     ...s,
@@ -103,13 +103,18 @@ function schoolPayload(input, partial = false) {
   return out;
 }
 function createSchool(user, input, ip = '') {
-  if (!user.permissions.includes('tenant.manage')) throw U.forbidden('只有超级管理员可以创建学校（多租户授权部署）');
+  if (!user.permissions.includes('tenant.manage') && !user.permissions.includes('platform.manage')) throw U.forbidden('只有平台管理员或超级管理员可以创建学校（多租户授权部署）');
   const d = schoolPayload(input, false);
   if (db.prepare('SELECT id FROM schools WHERE code=?').get(d.code)) throw U.conflict('学校代码已存在');
   const id = tx(() => {
     const info = db.prepare('INSERT INTO schools(code,name,short_name,region,contact_email,contact_phone,intro,status,is_default) VALUES (?,?,?,?,?,?,?,?,0)')
       .run(d.code, d.name, d.short_name || null, d.region || null, d.contact_email || null, d.contact_phone || null, d.intro || null, 'active');
     const sid = Number(info.lastInsertRowid);
+    // V7：为新学校初始化独立品牌、开通流程与模块授权基线
+    db.prepare('INSERT OR IGNORE INTO school_branding(school_id) VALUES (?)').run(sid);
+    db.prepare("INSERT OR IGNORE INTO school_onboarding(school_id,status,steps_json,started_by) VALUES (?,'in_progress','{}',?)").run(sid, user.id);
+    const insMod = db.prepare('INSERT OR IGNORE INTO school_modules(school_id,module_code,enabled) VALUES (?,?,1)');
+    for (const [code] of C.SCHOOL_MODULES) insMod.run(sid, code);
     writeAudit({ actor: user, action: 'school_created', targetType: 'school', targetId: sid, newState: 'active', detail: `${d.code} ${d.name}`, ip, schoolId: user.school_id || 1 });
     return sid;
   });
@@ -132,7 +137,7 @@ function updateSchool(user, schoolId, input, ip = '') {
   return { ok: true, school: getSchool(s.id) };
 }
 function setSchoolStatus(user, schoolId, status, ip = '') {
-  if (!user.permissions.includes('tenant.manage')) throw U.forbidden('只有超级管理员可以启用/停用学校');
+  if (!user.permissions.includes('tenant.manage') && !user.permissions.includes('platform.manage')) throw U.forbidden('只有平台管理员或超级管理员可以启用/停用学校');
   if (!['active', 'disabled'].includes(status)) throw U.bad('状态无效');
   const s = getSchool(schoolId);
   if (!s) throw U.notFound('学校不存在');
@@ -190,6 +195,9 @@ function collegePayload(input, partial = false) {
 function createCollege(user, input, ip = '') {
   if (!user.permissions.includes('org.manage')) throw U.forbidden('没有管理学校组织架构的权限');
   const sid = user.school_id || 1;
+  const TEN = require('./tenant.cjs');
+  TEN.assertModule(sid, 'college_manage');
+  TEN.assertCollegeLimit(sid);
   const d = collegePayload(input, false);
   if (db.prepare('SELECT id FROM colleges WHERE school_id=? AND (name=? OR code=?)').get(sid, d.name, d.code)) throw U.conflict('该学院名称或编号已存在');
   const id = tx(() => {
@@ -462,7 +470,7 @@ function roleMatrix(user) {
   const matrix = {};
   for (const r of roles) {
     const set = new Set(base[r.code] || []);
-    if (r.code !== 'super_admin') for (const p of policies.filter(x => x.role_code === r.code)) { if (p.effect === 'deny') set.delete(p.permission_code); else set.add(p.permission_code); }
+    if (r.code !== 'super_admin' && r.code !== 'platform_admin') for (const p of policies.filter(x => x.role_code === r.code)) { if (p.effect === 'deny') set.delete(p.permission_code); else set.add(p.permission_code); }
     matrix[r.code] = perms.filter(p => set.has(p.code)).map(p => p.code);
   }
   return { roles, permissions: perms, matrix, policies, school_id: sid };
@@ -472,7 +480,7 @@ function setPermissionPolicy(user, input, ip = '') {
   const sid = user.school_id || 1;
   const role = String(input.role_code || ''), perm = String(input.permission_code || ''), effect = String(input.effect || '');
   if (!['allow', 'deny'].includes(effect)) throw U.bad('策略效果只能为 allow 或 deny');
-  if (role === 'super_admin') throw U.bad('超级管理员权限不可调整');
+  if (role === 'super_admin' || role === 'platform_admin') throw U.bad('超级管理员与平台管理员权限不可调整');
   if (!db.prepare('SELECT id FROM roles WHERE code=?').get(role)) throw U.notFound('角色不存在');
   if (!db.prepare('SELECT id FROM permissions WHERE code=?').get(perm)) throw U.notFound('权限不存在');
   if (role === 'student' && ['profile.view'].includes(perm) && effect === 'deny') throw U.bad('不能收回学生的基本资料权限');
@@ -506,6 +514,8 @@ function createUserAccount(actor, input, ip = '') {
   const role = db.prepare('SELECT * FROM roles WHERE code=?').get(roleCode);
   if (!role) throw U.bad('角色代码无效');
   if (roleCode === 'super_admin' && !actor.roles.includes('super_admin')) throw U.forbidden('只有超级管理员可以授予超级管理员角色');
+  if (['platform_admin', 'school_admin'].includes(roleCode)) throw U.forbidden('平台超级管理员与学校管理员不能通过普通用户管理接口授予，请使用平台管理后台或授权脚本');
+  require('./tenant.cjs').assertUserLimit(sid);
   let college = null;
   if (input.college_id) {
     college = getCollege(input.college_id);

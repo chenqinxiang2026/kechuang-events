@@ -110,8 +110,8 @@ function createRegistration(user, input, ip = '') {
   }
 
   const id = tx(() => {
-    const info = db.prepare('INSERT INTO competition_registrations(event_id,user_id,team_id,mode,status,external_url) VALUES (?,?,?,?,?,?)')
-      .run(event.id, user.id, teamId, mode, 'draft', mode === 'external' ? settings.external_url : null);
+    const info = db.prepare('INSERT INTO competition_registrations(event_id,user_id,team_id,mode,status,external_url,school_id) VALUES (?,?,?,?,?,?,?)')
+      .run(event.id, user.id, teamId, mode, 'draft', mode === 'external' ? settings.external_url : null, user.school_id || 1);
     const regId = Number(info.lastInsertRowid);
     writeAudit({ actor: user, action: 'registration_created', targetType: 'competition_registration', targetId: regId, newState: 'draft', detail: JSON.stringify({ event_id: event.id, mode, team_id: teamId }), ip });
     return regId;

@@ -726,6 +726,191 @@ WHERE official_status='self_reported';
 
 db.prepare("INSERT OR IGNORE INTO schema_migrations(version,name) VALUES (5,'v5.0-org-rbac-multitenant-governance')").run();
 
+/* =====================================================================
+ * V7.0 多高校租户、学校独立空间、软件授权与平台运营
+ * 只追加表/列/视图/索引与兼容回填，不删除 V2 / V3 / V5 任何表与数据
+ * ===================================================================== */
+function v7HasColumn(table, col) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col);
+}
+db.exec(`
+CREATE TABLE IF NOT EXISTS school_branding(
+  school_id INTEGER PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+  english_name TEXT, platform_name TEXT, logo_stored TEXT, logo_mime TEXT, logo_url TEXT,
+  primary_color TEXT NOT NULL DEFAULT '#2452d6', secondary_color TEXT NOT NULL DEFAULT '#12b5a5',
+  hero_title TEXT, hero_subtitle TEXT, footer_text TEXT,
+  homepage_json TEXT NOT NULL DEFAULT '{}',
+  updated_by INTEGER REFERENCES users(id), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS school_domains(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL UNIQUE,
+  domain_type TEXT NOT NULL DEFAULT 'custom' CHECK(domain_type IN ('subdomain','custom')),
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  verification_token TEXT NOT NULL,
+  verified_at TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verified','disabled')),
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_school_domains_school ON school_domains(school_id, status);
+CREATE TABLE IF NOT EXISTS school_modules(
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  module_code TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  granted_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(school_id, module_code)
+);
+CREATE TABLE IF NOT EXISTS school_licenses(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  license_no TEXT NOT NULL UNIQUE,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  license_type TEXT NOT NULL CHECK(license_type IN ('trial','standard','professional','custom')),
+  start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('pending','active','paused','terminated')),
+  feature_scope TEXT NOT NULL DEFAULT '[]',
+  max_users INTEGER NOT NULL DEFAULT 0,
+  max_colleges INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_school_licenses_school ON school_licenses(school_id, status);
+CREATE TABLE IF NOT EXISTS school_license_records(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  license_id INTEGER NOT NULL REFERENCES school_licenses(id) ON DELETE CASCADE,
+  school_id INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  from_status TEXT, to_status TEXT,
+  detail TEXT, operator_id INTEGER REFERENCES users(id), ip TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_license_records_license ON school_license_records(license_id, id);
+CREATE TABLE IF NOT EXISTS school_integrations(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  integration_type TEXT NOT NULL CHECK(integration_type IN ('oidc','oauth2','saml2','cas')),
+  name TEXT, issuer TEXT, client_id TEXT, callback_url TEXT,
+  authorization_endpoint TEXT, token_endpoint TEXT, userinfo_endpoint TEXT,
+  certificate_ref TEXT, secret_enc TEXT, mapping_rules TEXT,
+  enabled INTEGER NOT NULL DEFAULT 0, configured INTEGER NOT NULL DEFAULT 0,
+  updated_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(school_id, integration_type)
+);
+CREATE TABLE IF NOT EXISTS school_sync_jobs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  sync_type TEXT NOT NULL, mode TEXT NOT NULL DEFAULT 'manual', dry_run INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending',
+  total INTEGER NOT NULL DEFAULT 0, success_count INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0,
+  skipped_count INTEGER NOT NULL DEFAULT 0, conflict_count INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT, finished_at TEXT, error_message TEXT,
+  payload_json TEXT, result_json TEXT, retry_of INTEGER, idempotency_key TEXT,
+  created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sync_jobs_school ON school_sync_jobs(school_id, id DESC);
+CREATE TABLE IF NOT EXISTS school_sync_schedules(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  sync_type TEXT NOT NULL, records_json TEXT NOT NULL DEFAULT '[]',
+  interval_minutes INTEGER NOT NULL DEFAULT 1440,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT, next_run_at TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS school_onboarding(
+  school_id INTEGER PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'in_progress' CHECK(status IN ('in_progress','completed')),
+  steps_json TEXT NOT NULL DEFAULT '{}',
+  isolation_checked_at TEXT, isolation_result TEXT,
+  started_by INTEGER REFERENCES users(id), completed_by INTEGER REFERENCES users(id), completed_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS platform_settings(
+  setting_key TEXT PRIMARY KEY,
+  setting_value TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS ai_usage_logs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL, college_id INTEGER, user_id INTEGER,
+  feature TEXT NOT NULL, action TEXT NOT NULL DEFAULT 'request',
+  tokens INTEGER NOT NULL DEFAULT 0, meta_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_school ON ai_usage_logs(school_id, created_at);
+CREATE TABLE IF NOT EXISTS preparation_plans(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL, user_id INTEGER NOT NULL, college_id INTEGER,
+  title TEXT NOT NULL, goal TEXT, plan_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_prep_school_user ON preparation_plans(school_id, user_id);
+CREATE TABLE IF NOT EXISTS knowledge_documents(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  school_id INTEGER NOT NULL, college_id INTEGER,
+  title TEXT NOT NULL, category TEXT, content TEXT NOT NULL, tags TEXT,
+  owner_user_id INTEGER,
+  visibility TEXT NOT NULL DEFAULT 'school' CHECK(visibility IN ('school','college','private')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_school ON knowledge_documents(school_id, visibility);
+
+CREATE VIEW IF NOT EXISTS school_settings AS
+  SELECT school_id, setting_key, setting_value, updated_by, updated_at FROM tenant_settings;
+CREATE VIEW IF NOT EXISTS school_admins AS
+  SELECT ra.id, ra.school_id, ra.user_id, ra.role_code, ra.status, u.email, u.name, ra.granted_at
+  FROM role_assignments ra JOIN users u ON u.id=ra.user_id
+  WHERE ra.role_code='school_admin' AND ra.status='active' AND ra.college_id IS NULL;
+CREATE VIEW IF NOT EXISTS school_members AS
+  SELECT u.id AS user_id, u.school_id, u.email, u.name, u.status FROM users u;
+CREATE VIEW IF NOT EXISTS school_audit_logs AS
+  SELECT * FROM audit_logs WHERE school_id IS NOT NULL;
+`);
+
+// 既有表增量列（租户归属）
+if (!v7HasColumn('notifications', 'school_id')) db.exec('ALTER TABLE notifications ADD COLUMN school_id INTEGER NOT NULL DEFAULT 1');
+if (!v7HasColumn('registration_attachments', 'school_id')) db.exec('ALTER TABLE registration_attachments ADD COLUMN school_id INTEGER NOT NULL DEFAULT 1');
+if (!v7HasColumn('guidance_records', 'school_id')) db.exec('ALTER TABLE guidance_records ADD COLUMN school_id INTEGER NOT NULL DEFAULT 1');
+
+// 兼容回填：通知 / 报名附件 / 指导材料按用户学校归属；历史报名/团队补齐学校归属
+db.exec(`
+UPDATE notifications SET school_id = coalesce((SELECT school_id FROM users WHERE users.id=notifications.user_id), 1) WHERE school_id IS NULL OR school_id=1;
+UPDATE competition_registrations SET school_id = coalesce((SELECT school_id FROM users WHERE users.id=competition_registrations.user_id), 1) WHERE school_id IS NULL OR school_id=1;
+UPDATE teams SET school_id = coalesce((SELECT school_id FROM users WHERE users.id=teams.captain_user_id), 1) WHERE school_id IS NULL OR school_id=1;
+UPDATE registration_attachments SET school_id = coalesce((SELECT r.school_id FROM competition_registrations r WHERE r.id=registration_attachments.registration_id), 1) WHERE school_id IS NULL OR school_id=1;
+UPDATE guidance_records SET school_id = coalesce((SELECT p.school_id FROM teacher_guidance g JOIN user_profiles p ON p.user_id=g.teacher_user_id WHERE g.id=guidance_records.guidance_id), 1) WHERE school_id IS NULL OR school_id=1;
+INSERT OR IGNORE INTO school_branding(school_id) SELECT id FROM schools;
+INSERT OR IGNORE INTO school_onboarding(school_id,status,completed_at) SELECT id, CASE WHEN is_default=1 THEN 'completed' ELSE 'in_progress' END, CASE WHEN is_default=1 THEN datetime('now') ELSE NULL END FROM schools;
+INSERT OR IGNORE INTO school_modules(school_id,module_code,enabled) SELECT s.id, m.code, 1 FROM schools s, (SELECT 'events_hall' code UNION ALL SELECT 'national_events' UNION ALL SELECT 'school_events' UNION ALL SELECT 'email_login' UNION ALL SELECT 'registration' UNION ALL SELECT 'teams' UNION ALL SELECT 'guidance' UNION ALL SELECT 'ai_assistant' UNION ALL SELECT 'ai_prep' UNION ALL SELECT 'calendar' UNION ALL SELECT 'email_notify' UNION ALL SELECT 'college_manage' UNION ALL SELECT 'analytics' UNION ALL SELECT 'awards' UNION ALL SELECT 'announcements' UNION ALL SELECT 'files') m;
+INSERT OR IGNORE INTO platform_settings(setting_key,setting_value) VALUES ('platform_name','"广东科技学院·高校科创赛事软件平台"'),('base_domain','"kc.example.com"'),('support_email','""'),('default_trial_days','30'),('license_expiring_days','30');
+`);
+
+// 角色与权限增量同步（老库新增 V7 角色 / 权限；幂等）
+{
+  const insRoleV7 = db.prepare('INSERT OR IGNORE INTO roles(code,name,description) VALUES (?,?,?)');
+  const insPermV7 = db.prepare('INSERT OR IGNORE INTO permissions(code,name) VALUES (?,?)');
+  for (const r of ROLES) insRoleV7.run(r.code, r.name, r.description);
+  for (const p of PERMISSIONS) insPermV7.run(p[0], p[1]);
+  const roleIdV7 = Object.fromEntries(db.prepare('SELECT id,code FROM roles').all().map(r => [r.code, r.id]));
+  const permIdV7 = Object.fromEntries(db.prepare('SELECT id,code FROM permissions').all().map(p => [p.code, p.id]));
+  const insRPV7 = db.prepare('INSERT OR IGNORE INTO role_permissions(role_id,permission_id) VALUES (?,?)');
+  for (const [code, perms] of Object.entries(ROLE_PERMISSIONS)) for (const p of perms) if (roleIdV7[code] && permIdV7[p]) insRPV7.run(roleIdV7[code], permIdV7[p]);
+}
+
+db.prepare("INSERT OR IGNORE INTO schema_migrations(version,name) VALUES (7,'v7.0-multi-school-tenant-license-platform')").run();
+
 // 通用事务封装
 function tx(fn) {
   db.exec('BEGIN IMMEDIATE');

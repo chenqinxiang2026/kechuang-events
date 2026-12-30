@@ -51,7 +51,8 @@ function createTeam(user, input, ip = '') {
   if (hasIndividualRegistration(user.id, event.id)) throw U.conflict('你已有该赛事的个人报名记录，不能重复以团队形式参赛');
   const id = tx(() => {
     if (db.prepare('SELECT id FROM teams WHERE event_id=? AND name=?').get(event.id, name)) throw U.conflict('该赛事下已存在同名团队');
-    const info = db.prepare('INSERT INTO teams(event_id,name,captain_user_id) VALUES (?,?,?)').run(event.id, name, user.id);
+    const teamProfile = db.prepare('SELECT college_id FROM user_profiles WHERE user_id=?').get(user.id);
+    const info = db.prepare('INSERT INTO teams(event_id,name,captain_user_id,school_id,college_id) VALUES (?,?,?,?,?)').run(event.id, name, user.id, user.school_id || 1, teamProfile && teamProfile.college_id ? teamProfile.college_id : null);
     const teamId = Number(info.lastInsertRowid);
     db.prepare("INSERT INTO team_members(team_id,user_id,role) VALUES (?,?,'captain')").run(teamId, user.id);
     logTeam(teamId, user.id, 'team_created', `创建团队「${name}」，赛事：${event.title}`);

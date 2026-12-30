@@ -820,6 +820,21 @@
     }
   }
 
+  /* ===== V7.0：合并 KC7 注册的学校管理员页面（学校概览 / 品牌与首页配置 / 软件授权与模块 / AI 使用统计） ===== */
+  if (window.KC7) {
+    const k7 = window.KC7;
+    for (const g of (k7.menus || [])) {
+      const exists = MENUS.find(x => x.group === g.group);
+      if (exists) exists.items.push(...g.items); else MENUS.push(g);
+    }
+    for (const [k, p] of Object.entries(k7.pages || {})) {
+      if (typeof p.render !== 'function') continue;
+      RENDERERS[k] = p.render;
+      PERMS[k] = p.perm || 'profile.view';
+      TITLES[k] = [p.title || '工作台', p.sub || ''];
+    }
+  }
+
   async function route() {
     const path = (location.hash.replace(/^#\/?/, '').split('/')[0]) || firstPath();
     const key = RENDERERS[path] ? path : firstPath();
@@ -844,6 +859,7 @@
     try { me = await api('/api/me'); } catch (err) { $('#view').innerHTML = stateError(err); return; }
     if (!me.user) { $('#view').innerHTML = `<div class="state empty"><h3>请先登录</h3><p class="muted" style="margin-top:8px">登录后进入个人/管理工作台。</p><a class="btn primary" href="/?auth=1">前往登录 / 注册</a></div>`; $('#pageTitle').textContent = '未登录'; $('#pageSub').textContent = ''; return; }
     S.me = me.user; S.rolesDetail = me.rolesDetail || []; S.unread = me.unread; setCsrf(me.csrfToken);
+    if (S.me.roles.includes('platform_admin')) { location.href = '/platform'; return; }
     renderSidebar();
     window.addEventListener('hashchange', route);
     $('#btnLogout').onclick = async () => { try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch {} location.href = '/'; };

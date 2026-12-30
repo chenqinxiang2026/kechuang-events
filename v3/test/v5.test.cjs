@@ -135,11 +135,11 @@ test.after(async () => {
 });
 
 /* ---------------- 01 基线：V5 迁移与 V3 兼容 ---------------- */
-test('01 基线：V5.0 迁移记录、45 张表 + 视图 + 触发器、8 角色 43 权限、V3 接口兼容', async () => {
+test('01 基线：V5.0 迁移记录、45 张表 + 视图 + 触发器、8 角色 43 权限、V3 接口兼容（V7 起版本号升级为 7.0.0、角色 10 / 权限 53）', async () => {
   const c = new Client();
   const meta = await c.get('/api/meta');
   assert.equal(meta.status, 200);
-  assert.equal(meta.data.version, '5.0.0');
+  assert.equal(meta.data.version, '7.0.0');
   assert.equal((await c.get('/api/events')).status, 200);
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name);
   for (const t of ['schools', 'colleges', 'majors', 'classes', 'organization_members', 'role_assignments', 'permission_policies', 'event_operations',
@@ -150,8 +150,9 @@ test('01 基线：V5.0 迁移记录、45 张表 + 视图 + 触发器、8 角色 
   assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name='trg_audit_logs_no_update'").get());
   assert.ok(db.prepare('SELECT * FROM schema_migrations WHERE version=5').get());
   assert.ok(db.prepare('SELECT * FROM schema_migrations WHERE version=3').get(), 'V3 迁移记录必须保留');
-  assert.equal(db.prepare('SELECT count(*) n FROM roles').get().n, 8);
-  assert.equal(db.prepare('SELECT count(*) n FROM permissions').get().n, 43);
+  assert.ok(db.prepare('SELECT * FROM schema_migrations WHERE version=7').get(), 'V7 迁移记录必须存在');
+  assert.equal(db.prepare('SELECT count(*) n FROM roles').get().n, 10);
+  assert.equal(db.prepare('SELECT count(*) n FROM permissions').get().n, 53);
   assert.equal(db.prepare('SELECT count(*) n FROM schools WHERE is_default=1').get().n, 1);
   assert.equal(db.prepare('SELECT name FROM schools WHERE is_default=1').get().name, '广东科技学院');
   // 既有 V3 表已追加 V5 列
@@ -265,8 +266,8 @@ test('03 学院成员分配：负责人/管理员/工作人员角色即时生效
 test('04 分级权限：角色矩阵、策略 allow/deny 即时生效、超级管理员不可被调整', async () => {
   const m = await ctx.director.get('/api/org/role-matrix');
   assert.equal(m.status, 200);
-  assert.equal(m.data.roles.length, 8);
-  assert.equal(m.data.permissions.length, 43);
+  assert.equal(m.data.roles.length, 10);
+  assert.equal(m.data.permissions.length, 53);
   assert.equal(m.data.matrix.super_admin.length, 43);
   assert.ok(m.data.matrix.college_leader.includes('college.people.manage') && !m.data.matrix.college_leader.includes('college.event.manage'));
   assert.ok(m.data.matrix.college_staff.includes('college.registration.manage') && !m.data.matrix.college_staff.includes('college.event.manage'));
@@ -1656,5 +1657,5 @@ test('30 全量回归：V3 通知/收藏/角色申请审批/工作台总览/公�
   assert.equal(pub.status, 200);
   assert.ok(Array.isArray(pub.data));
   // 首页门户与赛事详情（V2/V3 兼容）
-  assert.equal((await new Client().get('/api/meta')).data.version, '5.0.0');
+  assert.equal((await new Client().get('/api/meta')).data.version, '7.0.0');
 });
