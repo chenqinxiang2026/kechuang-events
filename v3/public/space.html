@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>工作台 · 科创赛事中心</title>
+  <link rel="icon" href="/emblem.webp" type="image/webp">
+  <link rel="stylesheet" href="/assets/css/app.css">
+</head>
+<body>
+<div class="space">
+  <aside class="sidebar">
+    <div class="side-brand">
+      <img src="/emblem.webp" alt="广东科技学院校徽">
+      <div><b>科创赛事中心</b><small>V3.0 工作台</small></div>
+    </div>
+    <div class="side-user" id="sideUser"></div>
+    <nav class="side-menu" id="sideMenu" aria-label="工作台菜单"></nav>
+    <div class="side-foot">
+      <a href="/">← 返回门户首页</a>
+      <button id="btnLogout" type="button">退出登录</button>
+    </div>
+  </aside>
+  <div class="main-col">
+    <div class="main-top">
+      <div><h1 id="pageTitle">工作台</h1><div class="sub" id="pageSub"></div></div>
+      <div id="topActions" class="row"></div>
+    </div>
+    <div id="view" class="page"><div class="state loading"><span class="spinner"></span>正在加载工作台…</div></div>
+  </div>
+</div>
+<div id="modalRoot"></div>
+<script src="/assets/js/common.js"></script>
+<script src="/assets/js/space.js"></script>
+</body>
+</html>

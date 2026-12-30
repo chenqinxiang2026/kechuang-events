@@ -1,0 +1,14 @@
+// V3.0 服务启动入口：默认 http://127.0.0.1:3100（可用 PORT / HOST 覆盖）
+const { server } = require('./app.cjs');
+const { db } = require('./db.cjs');
+const mailer = require('./mailer.cjs');
+
+const port = Number(process.env.PORT || 3100);
+const host = process.env.HOST || '127.0.0.1';
+server.listen(port, host, () => {
+  console.log(`科创赛事中心 V3.0 已启动：http://${host}:${port}`);
+  console.log(`门户首页：http://${host}:${port}/    个人/管理工作台：http://${host}:${port}/space`);
+  if (!mailer.isConfigured()) console.log('[提示] SMTP 未配置：邮箱验证码与通知邮件无法发送，请按 v3/README.md 设置 SMTP_* 环境变量（或设置 MAIL_TRANSPORT=json 仅本地测试）。');
+});
+function shutdown() { try { db.close(); } catch {} server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); }
+process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);

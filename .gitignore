@@ -1,4 +1,13 @@
 v2/data/
 v2/node_modules/
+v3/node_modules/
+v3/data/
 node_modules/
 .env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+v3/**/*.log

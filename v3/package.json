@@ -1,0 +1,17 @@
+{
+  "name": "kechuang-events-v3",
+  "version": "3.0.0",
+  "description": "广东科技学院·科创赛事中心 V3.0：用户账户、学生中心、教师中心、报名审核与通知系统（本地 Node 服务 + SQLite）",
+  "main": "server/index.cjs",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.cjs",
+    "test": "node --test test/*.test.cjs",
+    "remind": "node --env-file-if-exists=.env server/remind.cjs",
+    "grant": "node --env-file-if-exists=.env server/grant.cjs"
+  },
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "nodemailer": "^7.0.0"
+  }
+}

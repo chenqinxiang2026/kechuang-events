@@ -1,3 +1,18 @@
+# 科创赛事中心 V3.0（v3/，本机 Node 服务 + SQLite）
+
+在 V2.0 基础上升级为完整赛事服务平台：六种角色账户、邮箱验证码注册/登录、学生个人中心、站内报名与官网报名登记、团队与指导教师、报名审核（真实写库）、消息通知（站内 + 邮件）、管理后台与审计。V3 代码全部位于 `v3/`，不改动根 `emblem.webp`、`events.json` 与 V2.0 既有文件；数据库与 SMTP 密钥不入库。
+
+```bash
+node v2/init.cjs          # 首次：用 events.json 的 v2 快照初始化共享数据库（已有库可跳过）
+cd v3 && npm install && npm start   # 默认 http://127.0.0.1:3100 ，工作台 /space
+```
+
+SMTP 配置（`.env`）、首个超级管理员（`node server/grant.cjs <邮箱> super_admin`）、测试（`npm test`）、各中心入口与全部交付文档见 [v3/README.md](v3/README.md) 与 `v3/docs/`。
+
+> 注意：V3 需要 Node 服务才能运行，GitHub Pages 只能展示静态页面，下面 V2.0 静态门户继续在原地址展示不变。
+
+---
+
 # 科创赛事中心 V2.0
 
 首页展示由 SQLite 生成的公开赛事快照。原站与通知入口保留在 [legacy.html](legacy.html)，原有校徽和 `events.json` 的既有字段继续保留。

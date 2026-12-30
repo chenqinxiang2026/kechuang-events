@@ -1,0 +1,336 @@
+// V3.0 HTTP 服务：原生 Node HTTP，无框架。统一 JSON API + 静态页面 + 权限/CSRF/上传校验。
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { URL } = require('node:url');
+const { db, now, v2 } = require('./db.cjs');
+const C = require('./constants.cjs');
+const U = require('./util.cjs');
+const mailer = require('./mailer.cjs');
+const auth = require('./auth.cjs');
+const EV = require('./events.cjs');
+const TE = require('./teams.cjs');
+const GD = require('./guidance.cjs');
+const RG = require('./registrations.cjs');
+const AW = require('./awards.cjs');
+const AD = require('./admin.cjs');
+const NT = require('./notify.cjs');
+const ST = require('./storage.cjs');
+const { writeAudit, listAudit } = require('./audit.cjs');
+
+const ROOT = path.resolve(__dirname, '..');
+const REPO = path.resolve(ROOT, '..');
+const PUBLIC = path.join(ROOT, 'public');
+const MAX_JSON = 1024 * 1024;
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+
+function siteInfo() {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(REPO, 'events.json'), 'utf8'));
+    return { site: data.site || {}, notices: Array.isArray(data.notices) ? data.notices : [] };
+  } catch { return { site: {}, notices: [] }; }
+}
+
+/* ---------------- 请求上下文 ---------------- */
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', c => { size += c.length; if (size > limit) { reject(new U.HttpError(413, '请求内容过大')); req.destroy(); return; } chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function parseBody(req, maxBytes) {
+  if (req.method === 'GET' || req.method === 'HEAD') return {};
+  const ct = String(req.headers['content-type'] || '');
+  if (ct.startsWith('application/json')) {
+    const buf = await readBody(req, Math.min(maxBytes || MAX_JSON, MAX_JSON));
+    if (!buf.length) return {};
+    try { const v = JSON.parse(buf.toString('utf8')); return v && typeof v === 'object' ? v : {}; } catch { throw U.bad('请求内容不是有效的 JSON'); }
+  }
+  return null; // 其他类型由路由自行读取原始内容
+}
+function rawBody(req, limit) { return readBody(req, limit); }
+
+function sendJson(res, status, data, headers = {}) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
+  res.end(body);
+}
+function baseHeaders() {
+  return {
+    'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+  };
+}
+
+/* ---------------- 路由表 ---------------- */
+const routes = [];
+function route(method, pattern, handler, opts = {}) {
+  const keys = [];
+  const re = new RegExp('^' + pattern.replace(/:[a-zA-Z]+/g, m => { keys.push(m.slice(1)); return '([^/]+)'; }) + '$');
+  routes.push({ method, re, keys, handler, ...opts });
+}
+const P = (perm) => ({ auth: true, perm });
+const A = { auth: true };
+
+/* ===== 认证 ===== */
+route('POST', '/api/auth/send-code', async (ctx) => auth.sendCode({ email: ctx.body.email, purpose: ctx.body.purpose, ip: ctx.ip, user: ctx.user }));
+route('GET', '/api/auth/send-code', async () => { throw new U.HttpError(405, '请使用 POST'); });
+route('POST', '/api/auth/register', async (ctx) => {
+  const r = await auth.register({ ...ctx.body, ip: ctx.ip, ua: ctx.ua });
+  ctx.setCookie(auth.cookieHeader(r.session.token, r.session.maxAge));
+  return { user: r.user, csrfToken: r.session.csrf, pendingInvitations: r.pendingInvitations };
+});
+route('POST', '/api/auth/login', async (ctx) => {
+  const r = await auth.loginPassword({ ...ctx.body, ip: ctx.ip, ua: ctx.ua });
+  ctx.setCookie(auth.cookieHeader(r.session.token, r.session.maxAge));
+  return { user: r.user, csrfToken: r.session.csrf, abnormal: r.abnormal };
+});
+route('POST', '/api/auth/login-code', async (ctx) => {
+  const r = await auth.loginCode({ ...ctx.body, ip: ctx.ip, ua: ctx.ua });
+  ctx.setCookie(auth.cookieHeader(r.session.token, r.session.maxAge));
+  return { user: r.user, csrfToken: r.session.csrf, abnormal: r.abnormal };
+});
+route('POST', '/api/auth/logout', async (ctx) => { if (ctx.session) auth.destroySession(ctx.session.token); ctx.setCookie(auth.clearCookieHeader()); return { ok: true }; });
+route('POST', '/api/auth/reset-password', async (ctx) => auth.resetPassword({ ...ctx.body, ip: ctx.ip }));
+route('POST', '/api/auth/change-password', async (ctx) => auth.changePassword(ctx.user, { ...ctx.body, ip: ctx.ip, tokenHash: ctx.session.tokenHash }), A);
+route('POST', '/api/auth/change-email', async (ctx) => auth.changeEmail(ctx.user, { ...ctx.body, ip: ctx.ip }), A);
+
+/* ===== 公开信息 ===== */
+route('GET', '/api/meta', async () => ({ categories: v2.categories, levels: ['国家级', '国际', '省级', '校级', '院级', '其他'], scopes: v2.scopes, ...siteInfo() }));
+route('GET', '/api/events', async (ctx) => EV.listPublicEvents(ctx.query));
+route('GET', '/api/events/:id', async (ctx) => EV.getPublicEvent(ctx.params.id));
+
+/* ===== 当前用户 ===== */
+route('GET', '/api/me', async (ctx) => {
+  if (!ctx.user) return { user: null };
+  const unread = db.prepare('SELECT count(*) n FROM notifications WHERE user_id=? AND read_at IS NULL').get(ctx.user.id).n;
+  return { user: ctx.user, csrfToken: ctx.session.csrf_token, unread, rolesDetail: AD.listMyRoles(ctx.user) };
+}, { optionalAuth: true });
+route('PATCH', '/api/me/profile', async (ctx) => AD.updateProfile(ctx.user, ctx.body, ctx.ip), P('profile.edit'));
+route('GET', '/api/me/roles', async (ctx) => ({ roles: AD.listMyRoles(ctx.user), catalog: AD.listRoleCatalog(), applyable: AD.APPLYABLE_ROLES }), A);
+route('POST', '/api/me/roles/apply', async (ctx) => AD.applyRole(ctx.user, ctx.body, ctx.ip), P('role.apply'));
+route('GET', '/api/me/favorites', async (ctx) => AD.listFavorites(ctx.user), A);
+route('POST', '/api/events/:id/favorite', async (ctx) => AD.addFavorite(ctx.user, ctx.params.id, ctx.ip), P('favorite.manage'));
+route('DELETE', '/api/events/:id/favorite', async (ctx) => AD.removeFavorite(ctx.user, ctx.params.id, ctx.ip), P('favorite.manage'));
+route('GET', '/api/me/registrations', async (ctx) => RG.listMyRegistrations(ctx.user), A);
+route('GET', '/api/me/invitations', async (ctx) => TE.listMyInvitations(ctx.user), A);
+route('GET', '/api/me/teams', async (ctx) => TE.listMyTeams(ctx.user), A);
+route('GET', '/api/me/awards', async (ctx) => AW.listMyAwards(ctx.user), A);
+route('POST', '/api/me/awards', async (ctx) => AW.submitAward(ctx.user, ctx.body, ctx.ip), P('award.submit'));
+route('DELETE', '/api/me/awards/:id', async (ctx) => AW.deleteAward(ctx.user, ctx.params.id, ctx.ip), P('award.submit'));
+route('GET', '/api/me/awards/:id/certificate', async (ctx) => {
+  const c = AW.getCertificate(ctx.user, ctx.params.id);
+  ctx.file = { stored: c.stored_name, name: c.name, mime: ST.MIME[path.extname(c.stored_name).toLowerCase()] || 'application/octet-stream' };
+  return null;
+}, A);
+route('POST', '/api/me/awards/:id/certificate', async (ctx) => {
+  const buf = await rawBody(ctx.req, ST.MAX_SIZE + 1024);
+  return AW.uploadCertificate(ctx.user, ctx.params.id, { name: ctx.query.get('name') || '', buffer: buf }, ctx.ip);
+}, A);
+route('GET', '/api/me/notifications', async (ctx) => ({ rows: NT.listNotifications(ctx.user.id, { unreadOnly: ctx.query.get('unread') === '1' }), settings: NT.getSettings(ctx.user.id) }), P('notification.view'));
+route('POST', '/api/me/notifications/:id/read', async (ctx) => { db.prepare("UPDATE notifications SET read_at=datetime('now') WHERE id=? AND user_id=? AND read_at IS NULL").run(Number(ctx.params.id), ctx.user.id); return { ok: true }; }, P('notification.view'));
+route('POST', '/api/me/notifications/read-all', async (ctx) => { db.prepare("UPDATE notifications SET read_at=datetime('now') WHERE user_id=? AND read_at IS NULL").run(ctx.user.id); return { ok: true }; }, P('notification.view'));
+route('GET', '/api/me/notification-settings', async (ctx) => NT.getSettings(ctx.user.id), P('notification.view'));
+route('PUT', '/api/me/notification-settings', async (ctx) => NT.updateSettings(ctx.user.id, ctx.body), P('notification.settings'));
+
+/* ===== 报名 ===== */
+route('POST', '/api/registrations', async (ctx) => RG.createRegistration(ctx.user, ctx.body, ctx.ip), P('registration.apply'));
+route('GET', '/api/registrations/:id', async (ctx) => RG.getRegistrationDetail(ctx.user, ctx.params.id), A);
+route('PATCH', '/api/registrations/:id', async (ctx) => RG.updateRegistration(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('registration.apply'));
+route('POST', '/api/registrations/:id/submit', async (ctx) => RG.submitRegistration(ctx.user, ctx.params.id, ctx.ip), P('registration.apply'));
+route('POST', '/api/registrations/:id/confirm-external', async (ctx) => RG.confirmExternal(ctx.user, ctx.params.id, ctx.ip), P('registration.apply'));
+route('POST', '/api/registrations/:id/cancel', async (ctx) => RG.cancelRegistration(ctx.user, ctx.params.id, ctx.ip), P('registration.apply'));
+route('POST', '/api/registrations/:id/attachments', async (ctx) => {
+  const buf = await rawBody(ctx.req, ST.MAX_SIZE + 1024);
+  return RG.addAttachment(ctx.user, ctx.params.id, { name: ctx.query.get('name') || '', buffer: buf }, ctx.ip);
+}, P('registration.apply'));
+route('DELETE', '/api/attachments/:id', async (ctx) => RG.deleteAttachment(ctx.user, ctx.params.id, ctx.ip), P('registration.apply'));
+route('GET', '/api/attachments/:id', async (ctx) => {
+  const a = RG.getAttachment(ctx.user, ctx.params.id);
+  ctx.file = { stored: a.stored_name, name: a.name, mime: a.mime };
+  return null;
+}, A);
+
+/* ===== 团队 ===== */
+route('POST', '/api/teams', async (ctx) => TE.createTeam(ctx.user, ctx.body, ctx.ip), P('team.manage'));
+route('GET', '/api/teams/:id', async (ctx) => TE.getTeamDetail(ctx.user, ctx.params.id), A);
+route('POST', '/api/teams/:id/invite', async (ctx) => TE.inviteMember(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('team.manage'));
+route('POST', '/api/invitations/:id/accept', async (ctx) => TE.respondInvitation(ctx.user, ctx.params.id, 'accept', ctx.ip), A);
+route('POST', '/api/invitations/:id/reject', async (ctx) => TE.respondInvitation(ctx.user, ctx.params.id, 'reject', ctx.ip), A);
+route('POST', '/api/invitations/:id/withdraw', async (ctx) => TE.withdrawInvitation(ctx.user, ctx.params.id, ctx.ip), P('team.manage'));
+route('POST', '/api/teams/:id/members/:userId/remove', async (ctx) => TE.removeMember(ctx.user, ctx.params.id, ctx.params.userId, ctx.ip), P('team.manage'));
+route('POST', '/api/teams/:id/leave', async (ctx) => TE.leaveTeam(ctx.user, ctx.params.id, ctx.ip), A);
+route('POST', '/api/teams/:id/transfer', async (ctx) => TE.transferCaptain(ctx.user, ctx.params.id, ctx.body.user_id, ctx.ip), P('team.manage'));
+route('POST', '/api/teams/:id/disband', async (ctx) => TE.disbandTeam(ctx.user, ctx.params.id, ctx.ip), P('team.manage'));
+route('POST', '/api/teams/:id/guidance', async (ctx) => TE.requestGuidance(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('guidance.request'));
+
+/* ===== 教师指导 ===== */
+route('GET', '/api/teacher/guidance', async (ctx) => ({ rows: GD.listTeacherGuidance(ctx.user) }), P('guidance.give'));
+route('GET', '/api/guidance/:id', async (ctx) => GD.getGuidanceDetail(ctx.user, ctx.params.id), A);
+route('POST', '/api/guidance/:id/respond', async (ctx) => GD.respondGuidance(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('guidance.give'));
+route('POST', '/api/guidance/:id/records', async (ctx) => GD.addGuidanceRecord(ctx.user, ctx.params.id, ctx.body, null, ctx.ip), P('guidance.give'));
+route('POST', '/api/guidance/:id/records/upload', async (ctx) => {
+  const buf = await rawBody(ctx.req, ST.MAX_SIZE + 1024);
+  const meta = ST.saveFile(buf, ctx.query.get('name') || '', 'guidance');
+  const q = ctx.query;
+  try {
+    return GD.addGuidanceRecord(ctx.user, ctx.params.id, { type: q.get('type') || 'material', title: q.get('title') || '', content: q.get('content') || '' }, { stored_name: meta.stored_name, original_name: meta.original_name }, ctx.ip);
+  } catch (e) { ST.removeFile(meta.stored_name); throw e; }
+}, P('guidance.give'));
+route('POST', '/api/guidance/:id/revoke', async (ctx) => GD.revokeGuidance(ctx.user, ctx.params.id, ctx.ip), P('guidance.request'));
+route('GET', '/api/guidance-files/:recordId', async (ctx) => {
+  const rec = GD.getGuidanceByRecordFile(ctx.user, ctx.params.recordId);
+  ctx.file = { stored: rec.stored_name, name: rec.original_name || '指导材料', mime: ST.MIME[path.extname(rec.stored_name).toLowerCase()] || 'application/octet-stream' };
+  return null;
+}, A);
+
+/* ===== 审核管理 ===== */
+route('GET', '/api/review/overview', async (ctx) => AD.overview(ctx.user), P('dashboard.view'));
+route('GET', '/api/review/registrations', async (ctx) => RG.listReviewRegistrations(ctx.user, ctx.query), P('registration.review'));
+route('GET', '/api/review/registrations/export', async (ctx) => {
+  const csv = RG.exportRegistrationsCsv(ctx.user, ctx.query, ctx.ip);
+  return { __raw: csv, contentType: 'text/csv; charset=utf-8', headers: { 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent('报名数据导出.csv') } };
+}, P('registration.export'));
+route('GET', '/api/review/registrations/:id', async (ctx) => RG.getRegistrationDetail(ctx.user, ctx.params.id), P('registration.review'));
+route('POST', '/api/review/registrations/:id', async (ctx) => RG.reviewAction(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('registration.review'));
+route('GET', '/api/review/awards', async (ctx) => AW.listReviewAwards(ctx.user, ctx.query), P('award.verify'));
+route('POST', '/api/review/awards/create', async (ctx) => AW.adminCreateAward(ctx.user, ctx.body, ctx.ip), P('award.verify'));
+route('POST', '/api/review/awards/:id', async (ctx) => AW.reviewAward(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('award.verify'));
+route('GET', '/api/review/awards/:id/certificate', async (ctx) => {
+  const c = AW.getCertificate(ctx.user, ctx.params.id);
+  ctx.file = { stored: c.stored_name, name: c.name, mime: ST.MIME[path.extname(c.stored_name).toLowerCase()] || 'application/octet-stream' };
+  return null;
+}, P('award.verify'));
+
+/* ===== 管理与配置 ===== */
+route('GET', '/api/admin/events', async () => {
+  const rows = db.prepare(`SELECT e.id, e.code, e.title, e.publication, e.registration_url, e.notice_url, c.name category, s.name source_name, s.url source_url, s.type source_type
+    FROM events e JOIN categories c ON c.id=e.category_id JOIN sources s ON s.id=e.source_id ORDER BY e.id DESC`).all();
+  return rows.map(e => {
+    const full = v2.getEvent(e.id);
+    const st = EV.getEventSettings(e.id, full);
+    return { ...e, signup_start: full.signup_start, signup_end: full.signup_end, status: EV.eventStatus(full), settings: { ...st, fields: EV.parseFields(st) } };
+  });
+}, P('event.config'));
+route('GET', '/api/admin/events/:id/settings', async (ctx) => { const e = v2.getEvent(Number(ctx.params.id)); if (!e) throw U.notFound('赛事不存在'); const st = EV.getEventSettings(e.id, e); return { event: { id: e.id, title: e.title, signup_start: e.signup_start, signup_end: e.signup_end, registration_url: e.registration_url }, settings: { ...st, fields: EV.parseFields(st) } }; }, P('event.config'));
+route('PUT', '/api/admin/events/:id/settings', async (ctx) => { const st = EV.updateSettings(ctx.params.id, ctx.body, ctx.user, ctx.ip); return { ok: true, settings: { ...st, fields: EV.parseFields(st) } }; }, P('event.config'));
+route('POST', '/api/admin/events/:id/schedule', async (ctx) => EV.updateSchedule(ctx.params.id, ctx.body, ctx.user, ctx.ip), P('event.config'));
+route('POST', '/api/admin/remind', async (ctx) => RG.sendDeadlineReminders(Number(ctx.body.days ?? process.env.REMIND_DAYS ?? 3)), P('event.config'));
+route('GET', '/api/admin/role-requests', async (ctx) => AD.listRoleRequests(ctx.user, ctx.query), P('role.review'));
+route('POST', '/api/admin/role-requests/:id', async (ctx) => AD.reviewRoleRequest(ctx.user, ctx.params.id, ctx.body, ctx.ip), P('role.review'));
+route('GET', '/api/admin/users', async (ctx) => ({ rows: AD.listUsers(ctx.user, ctx.query) }), P('user.manage'));
+route('POST', '/api/admin/users/:id/status', async (ctx) => AD.setUserStatus(ctx.user, ctx.params.id, ctx.body.status, ctx.ip), P('user.manage'));
+route('POST', '/api/admin/users/:id/unlock', async (ctx) => AD.unlockUser(ctx.user, ctx.params.id, ctx.ip), P('user.manage'));
+route('POST', '/api/admin/users/:id/verify-profile', async (ctx) => AD.verifyProfile(ctx.user, ctx.params.id, ctx.body.note, ctx.ip), P('user.manage'));
+route('GET', '/api/admin/audit', async (ctx) => listAudit({ action: ctx.query.get('action') || undefined, targetType: ctx.query.get('target_type') || undefined, targetId: ctx.query.get('target_id') || undefined, from: ctx.query.get('from') || undefined, to: ctx.query.get('to') || undefined, limit: ctx.query.get('limit') || 100, offset: ctx.query.get('offset') || 0 }), P('audit.view'));
+
+/* ---------------- 静态资源 ---------------- */
+const PAGES = { '/': 'index.html', '/index.html': 'index.html', '/space': 'space.html', '/space/': 'space.html', '/space.html': 'space.html' };
+function serveStatic(req, res, pathname) {
+  let rel = PAGES[pathname];
+  if (!rel && pathname === '/emblem.webp') return sendRepoFile(res, 'emblem.webp', 'image/webp');
+  if (!rel && pathname.startsWith('/assets/')) rel = pathname.slice(1).replace(/^assets\//, '');
+  if (!rel) return false;
+  const fp = path.resolve(PUBLIC, rel);
+  if (!fp.startsWith(path.resolve(PUBLIC) + path.sep) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) return false;
+  const ext = path.extname(fp).toLowerCase();
+  const headers = { ...baseHeaders(), 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-cache' : 'no-cache' };
+  if (ext === '.html') headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+  res.writeHead(200, headers);
+  fs.createReadStream(fp).pipe(res);
+  return true;
+}
+function sendRepoFile(res, rel, mime) {
+  const fp = path.resolve(REPO, rel);
+  if (!fp.startsWith(path.resolve(REPO) + path.sep) || !fs.existsSync(fp)) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+  fs.createReadStream(fp).pipe(res);
+  return true;
+}
+
+/* ---------------- 请求处理 ---------------- */
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+
+async function handle(req, res) {
+  const u = new URL(req.url, 'http://localhost');
+  const pathname = decodeURIComponent(u.pathname);
+  const headers = baseHeaders();
+
+  if (req.method === 'GET' && !pathname.startsWith('/api/')) {
+    if (serveStatic(req, res, pathname)) return;
+    if (pathname.startsWith('/assets/')) { res.writeHead(404, headers); return res.end('Not Found'); }
+  }
+
+  const cookies = U.parseCookies(req.headers.cookie);
+  const token = cookies[auth.COOKIE_NAME];
+  let session = auth.sessionFromToken(token);
+  let user = null;
+  if (session) {
+    user = auth.getAuthUser(session.user_id);
+    if (!user || user.status !== 'active') { auth.destroySession(token); session = null; user = null; }
+    else { db.prepare('UPDATE sessions SET last_seen_at=? WHERE token_hash=?').run(now(), session.tokenHash); }
+  }
+
+  let matched = null, params = {};
+  for (const r of routes) {
+    if (r.method !== req.method) continue;
+    const m = r.re.exec(pathname);
+    if (m) { matched = r; r.keys.forEach((k, i) => params[k] = m[i + 1]); break; }
+  }
+  if (!matched) {
+    if (pathname.startsWith('/api/')) return sendJson(res, 404, { error: '接口不存在' });
+    res.writeHead(404, { ...headers, 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('页面不存在');
+  }
+  const ip = U.clientIp(req), ua = String(req.headers['user-agent'] || '');
+  const setCookies = [];
+  const ctx = { req, res, url: u, query: u.searchParams, params, body: {}, user, session, ip, ua, setCookie: c => setCookies.push(c), file: null };
+
+  try {
+    if (!sameOrigin(req)) throw U.forbidden('跨站请求被拒绝');
+    if (matched.auth || matched.optionalAuth) {
+      if (!user && matched.auth) throw U.unauthorized('请先登录');
+    }
+    if (matched.perm && !auth.hasPerm(user, matched.perm)) throw U.forbidden('没有权限：需要 ' + matched.perm);
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      ctx.body = await parseBody(req, MAX_JSON);
+      if (ctx.body === null) ctx.body = {};
+      if (user && session && !pathname.startsWith('/api/auth/')) {
+        const csrf = String(req.headers['x-csrf-token'] || '');
+        if (csrf !== session.csrf_token) throw U.forbidden('CSRF 校验失败，请刷新页面后重试');
+      }
+    }
+    const result = await matched.handler(ctx);
+    if (ctx.file) {
+      res.writeHead(200, {
+        ...headers, 'Content-Type': ctx.file.mime || 'application/octet-stream', 'Cache-Control': 'no-store',
+        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(ctx.file.name)}`
+      });
+      return fs.createReadStream(ST.readPath(ctx.file.stored)).pipe(res);
+    }
+    if (result && result.__raw !== undefined) {
+      res.writeHead(200, { ...headers, 'Content-Type': result.contentType, 'Cache-Control': 'no-store', ...(result.headers || {}) });
+      return res.end(result.__raw);
+    }
+    const outHeaders = {};
+    if (setCookies.length) outHeaders['Set-Cookie'] = setCookies;
+    return sendJson(res, 200, result ?? { ok: true }, outHeaders);
+  } catch (e) {
+    const status = e instanceof U.HttpError ? e.status : (e && e.status) || 500;
+    if (status >= 500 && !(e instanceof U.HttpError)) console.error('[v3] 未处理异常:', e && e.stack || e);
+    if (setCookies.length) headers['Set-Cookie'] = setCookies;
+    const payload = { error: e.message || '服务器内部错误' };
+    if (e instanceof U.HttpError && e.extra) Object.assign(payload, e.extra);
+    return sendJson(res, status, payload, headers);
+  }
+}
+
+const server = http.createServer((req, res) => { handle(req, res).catch(err => { console.error(err); try { sendJson(res, 500, { error: '服务器内部错误' }); } catch {} }); });
+
+module.exports = { server, handle, route };
