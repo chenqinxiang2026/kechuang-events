@@ -83,6 +83,7 @@ async function setStudentProfile(client, college, major, grade = '2026') {
 function newEvent(code, overrides = {}) {
   const id = v2.save({ code, title: 'V5测试赛事-' + code, category: v2.categories[0], scope: '全国', source_name: 'V5测试来源', source_type: v2.sourceTypes[0], organizer: '测试主办', signup_start: shiftDate(-1), signup_end: shiftDate(5), ...overrides }, 'V5测试');
   v2.transition(id, 'published', 'V5测试');
+  db.prepare("UPDATE events SET verification='verified', verified_at=? WHERE id=?").run(shiftDate(0), id);
   return id;
 }
 

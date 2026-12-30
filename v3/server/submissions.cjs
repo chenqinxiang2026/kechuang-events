@@ -334,8 +334,11 @@ function publishNow(user, sub, ip, note) {
     .run(eventId, pubAt, user ? user.id : sub.reviewed_by, note || null, sub.id);
   addRecord(getSubmissionRow(sub.id), 'publish', sub.status, 'published', user, note || '正式发布', { event_id: eventId });
   writeAudit({ actor: user, action: 'submission_published', targetType: 'competition_submission', targetId: sub.id, oldState: sub.status, newState: 'published', detail: `生成正式赛事 #${eventId}「${sub.title}」（归属 ${ownership}/${visibility}）`, ip });
-  // 3) V2 状态设为 published
-  v2.transition(eventId, 'published', 'V5赛事中心:' + ((user && user.name) || 'system'));
+  // 3) V2 状态设为 published；赛事经赛事中心审核发布，记录核验通过与核对日期
+  const actorName = user ? user.name : 'V5赛事中心';
+  v2.transition(eventId, 'published', 'V5赛事中心:' + actorName);
+  db.prepare("UPDATE events SET verification='verified', verified_at=?, reviewed_by=?, updated_at=CURRENT_TIMESTAMP WHERE id=?").run(U.todayCN(), actorName, eventId);
+  db.prepare('INSERT INTO verification_records(event_id,reviewer,result,note) VALUES (?,?,?,?)').run(eventId, actorName, 'verified', '学院赛事审核发布自动核验');
   return eventId;
 }
 function publishSubmission(user, id, input = {}, ip = '') {

@@ -729,10 +729,12 @@
 
   /* ============================== 12. 赛事运营（推荐/首页/标签/排序/发布） ============================== */
   const PUB_LABEL = { draft: '草稿', published: '已发布', offline: '已下架', archived: '已归档' };
+  const VER_LABEL = { verified: '已核验', pending: '待核实', rejected: '核验未通过' };
+  const SECTION_LABEL = { current: '赛事大厅', past: '往届回顾', publicity: '通知公告（公示类）' };
   function openOpsForm(e, data, reload) {
     const rec = data.recommend_labels || { 0: '普通', 1: '推荐', 2: '重点', 3: '品牌重点' };
     const disp = data.display_scopes || { all: '全部页面展示' };
-    const html = `<div class="full v5-note">${esc(e.title)} · ${esc(e.scope || '')} · 当前发布状态：${esc(PUB_LABEL[e.publication] || e.publication)}${e.college_name ? ' · 学院：' + esc(e.college_name) : ''}</div>
+    const html = `<div class="full v5-note">${esc(e.title)} · ${esc(e.scope || '')} · 当前发布状态：${esc(PUB_LABEL[e.publication] || e.publication)} · 核验状态：${esc(VER_LABEL[e.verification || 'pending'] || e.verification || '待核实')}${e.verification !== 'verified' ? '（发布前需先在「赛事报名配置」中核验通过）' : ''}${e.college_name ? ' · 学院：' + esc(e.college_name) : ''}</div>
       ${field('推荐等级', selectInput('recommend_level', Object.entries(rec), e.recommend_level, ''))}
       ${field('展示范围', selectInput('display_scope', Object.entries(disp), e.display_scope || 'all', ''))}
       ${field('热门标签', `<input name="hot_tag" maxlength="20" value="${esc(e.hot_tag || '')}" placeholder="如：热门、报名中">`)}
@@ -754,11 +756,13 @@
       const data = await call('/api/admin/ops/events' + qs(f));
       const rows = data.rows || [];
       const byId = {}; rows.forEach(e => { byId[e.id] = e; });
-      const body = table(['赛事', '发布状态', '归属 / 可见性', '推荐 / 展示', '标签 / 排序', '操作'], rows, e => {
+      const body = table(['赛事', '发布 / 核验状态', '归属 / 可见性', '推荐 / 展示', '标签 / 排序', '操作'], rows, e => {
+        const verified = e.verification === 'verified';
         const acts = [`<button type="button" class="btn small primary" data-act="ops" data-id="${esc(e.id)}">运营设置</button>`];
+        if (!verified) acts.push(`<a class="btn small" href="#/event-config">先去核验</a>`);
         const pubMap = { draft: [['publish', '发布上线']], offline: [['publish', '重新发布']], published: [['offline', '下架'], ['archive', '归档']], archived: [['publish', '重新发布']] };
-        (pubMap[e.publication] || []).forEach(([a, label]) => { acts.push(`<button type="button" class="btn small" data-act="pub" data-pub="${esc(a)}" data-id="${esc(e.id)}">${esc(label)}</button>`); });
-        return `<tr><td><div class="cell-main">${esc(e.title)}</div><div class="cell-sub">${esc(e.category || '')} · ${esc(e.scope || '')} · ${esc(e.level || '')}</div></td><td>${stChip(PUB_LABEL[e.publication] || e.publication, e.publication === 'published' ? 'green' : e.publication === 'offline' ? 'amber' : '')}</td><td>${chip(e.ownership || 'school', e.ownership === 'national' ? 'purple' : e.ownership === 'college' ? 'blue' : '')}<div class="cell-sub">${esc(e.visibility || '')}${e.college_name ? ' · ' + esc(e.college_name) : ''}</div></td><td>${chip(e.recommend_label || ('等级 ' + e.recommend_level), e.recommend_level > 0 ? 'gold' : '')}<div class="cell-sub">首页 ${e.homepage_featured ? '✓' : '—'} · 推荐 ${e.is_recommended ? '✓' : '—'} · 重点 ${e.is_key ? '✓' : '—'}</div></td><td>${e.hot_tag ? chip(e.hot_tag, 'red') : '<span class="small muted">—</span>'}<div class="cell-sub">权重 ${esc(e.sort_weight || 0)}${e.display_scope ? ' · ' + esc((data.display_scopes || {})[e.display_scope] || e.display_scope) : ''}</div></td><td><div class="actions">${acts.join('')}</div></td></tr>`;
+        if (verified) (pubMap[e.publication] || []).forEach(([a, label]) => { acts.push(`<button type="button" class="btn small" data-act="pub" data-pub="${esc(a)}" data-id="${esc(e.id)}">${esc(label)}</button>`); });
+        return `<tr><td><div class="cell-main">${esc(e.title)}</div><div class="cell-sub">${esc(e.category || '')} · ${esc(e.scope || '')} · ${esc(e.level || '')}${e.content_section ? ' · ' + esc(SECTION_LABEL[e.content_section] || e.content_section) : ''}</div></td><td>${stChip(PUB_LABEL[e.publication] || e.publication, e.publication === 'published' ? 'green' : e.publication === 'offline' ? 'amber' : '')}<div class="cell-sub">${chip(VER_LABEL[e.verification || 'pending'] || e.verification || '待核实', verified ? 'green' : 'amber')}${e.verified_at ? ' 最后核对 ' + esc(e.verified_at) : ''}</div></td><td>${chip(e.ownership || 'school', e.ownership === 'national' ? 'purple' : e.ownership === 'college' ? 'blue' : '')}<div class="cell-sub">${esc(e.visibility || '')}${e.college_name ? ' · ' + esc(e.college_name) : ''}</div></td><td>${chip(e.recommend_label || ('等级 ' + e.recommend_level), e.recommend_level > 0 ? 'gold' : '')}<div class="cell-sub">首页 ${e.homepage_featured ? '✓' : '—'} · 推荐 ${e.is_recommended ? '✓' : '—'} · 重点 ${e.is_key ? '✓' : '—'}</div></td><td>${e.hot_tag ? chip(e.hot_tag, 'red') : '<span class="small muted">—</span>'}<div class="cell-sub">权重 ${esc(e.sort_weight || 0)}${e.display_scope ? ' · ' + esc((data.display_scopes || {})[e.display_scope] || e.display_scope) : ''}</div></td><td><div class="actions">${acts.join('')}</div></td></tr>`;
       }, '暂无赛事');
       view.innerHTML = `<div class="v5-page">
         <div class="v5-hero"><div><h2>赛事运营中心</h2><p>统一管理赛事推荐等级、首页展示、热门标签、排序权重、展示时间与范围，以及发布 / 下架 / 归档</p><div class="v5-hero-meta"><span class="v5-chip">共 ${rows.length} 场</span><span class="v5-chip green">已发布 ${rows.filter(x => x.publication === 'published').length}</span><span class="v5-chip gold">首页展示 ${rows.filter(x => x.homepage_featured).length}</span><span class="v5-chip">推荐 ${rows.filter(x => x.is_recommended || x.recommend_level > 0).length}</span></div></div></div>
@@ -771,6 +775,7 @@
       on(view, '[data-act="ops"]', (ev, el) => { const e = byId[el.dataset.id]; if (e) openOpsForm(e, data, load); });
       on(view, '[data-act="pub"]', async (ev, el) => {
         const e = byId[el.dataset.id]; if (!e) return; const action = el.dataset.pub;
+        if (action === 'publish' && e.verification !== 'verified') return toast('赛事尚未核验通过，请先在「赛事报名配置」中完成核验再发布', 'error');
         let note = '';
         if (action === 'offline' || action === 'archive') { const input = window.prompt((action === 'offline' ? '下架' : '归档') + '说明（可选）：', ''); if (input == null) return; note = input.trim(); }
         else if (!(await confirmDlg('确认发布', `确认${PUB_LABEL[e.publication] === '草稿' ? '发布' : '重新发布'}「${e.title}」？`, '发布'))) return;

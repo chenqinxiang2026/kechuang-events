@@ -85,7 +85,8 @@ function getRegistrationDetail(user, id) {
 function createRegistration(user, input, ip = '') {
   if (!user.permissions.includes('registration.apply')) throw U.forbidden();
   const event = v2.getEvent(Number(input.event_id));
-  if (!event || event.publication !== 'published') throw U.notFound('赛事不存在或未发布');
+  if (!event || event.publication !== 'published' || event.verification !== 'verified') throw U.notFound('赛事不存在或未发布');
+  if ((event.content_section || 'current') !== 'current') throw U.bad('该内容不在当前赛事报名范围内');
   const settings = EV.getEventSettings(event.id, event);
   let mode = String(input.mode || (settings.signup_mode === 'both' ? '' : settings.signup_mode));
   if (!['internal', 'external'].includes(mode)) throw U.bad('请选择报名方式：站内报名或官方渠道报名登记');
@@ -158,7 +159,8 @@ function submitRegistration(user, id, ip = '') {
   if (reg.user_id !== user.id) throw U.forbidden('只有报名人可以提交该报名');
   if (reg.mode !== 'internal') throw U.bad('外部官方报名仅做站内登记，请前往官网完成报名后点击“我已在官网完成”');
   const event = v2.getEvent(reg.event_id);
-  if (!event || event.publication !== 'published') throw U.bad('赛事未发布，无法提交报名');
+  if (!event || event.publication !== 'published' || event.verification !== 'verified') throw U.bad('赛事未发布或未核验通过，无法提交报名');
+  if ((event.content_section || 'current') !== 'current') throw U.bad('该内容不在当前赛事报名范围内');
   const settings = EV.getEventSettings(event.id, event);
   const target = C.REG_TRANSITIONS.submit[reg.status];
   if (!target) throw U.conflict('当前状态不可提交：' + C.REG_STATUS[reg.status]);
@@ -365,7 +367,7 @@ function sendDeadlineReminders(days = Number(process.env.REMIND_DAYS || 3)) {
   const end = new Date(Date.parse(today + 'T00:00:00+08:00') + days * 86400000);
   const endStr = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(end);
   const events = db.prepare(`SELECT e.id FROM events e JOIN schedules s ON s.event_id=e.id AND s.kind='signup_end'
-      WHERE e.publication='published' AND s.date IS NOT NULL AND s.date>=? AND s.date<=? ORDER BY s.date`).all(today, endStr).map(r => v2.getEvent(r.id));
+      WHERE e.publication='published' AND e.verification='verified' AND s.date IS NOT NULL AND s.date>=? AND s.date<=? ORDER BY s.date`).all(today, endStr).map(r => v2.getEvent(r.id));
   let sent = 0;
   for (const e of events) {
     const targets = new Map();

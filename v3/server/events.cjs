@@ -6,6 +6,9 @@ const { writeAudit } = require('./audit.cjs');
 const { notifyUser } = require('./notify.cjs');
 const ops = require('./ops.cjs');
 
+const CONTENT_SECTIONS = { current: '当前赛事', past: '往届回顾', publicity: '通知公告（公示类）' };
+const SCHEDULE_LABELS = { signup_start: '报名开始日期', signup_end: '报名截止日期', preliminary: '初赛日期', semifinal: '复赛日期', final: '决赛日期' };
+
 function eventStatus(e) {
   const today = U.todayCN();
   if (!e.signup_start && !e.signup_end) return '待核实';
@@ -52,8 +55,10 @@ function tenantViewer(viewer, tenantSchoolId) {
 function listPublicEvents(params = {}, viewer = null, tenantSchoolId = null) {
   viewer = tenantViewer(viewer, tenantSchoolId);
   const q = params.get ? params : new URLSearchParams(params);
-  const args = [];
-  const where = ["e.publication='published'"];
+  const section = String(q.get('section') || 'current');
+  if (!CONTENT_SECTIONS[section]) throw U.bad('赛事展示分区无效，只能为 current / past / publicity');
+  const where = ["e.publication='published'", "e.verification='verified'", "coalesce(e.content_section,'current')=?"];
+  const args = [section];
   if (q.get('q')) {
     where.push("(instr(lower(coalesce(e.title,'')),lower(?))>0 OR instr(lower(coalesce(e.organizer,'')),lower(?))>0 OR instr(lower(coalesce(e.host,'')),lower(?))>0)");
     args.push(q.get('q'), q.get('q'), q.get('q'));
@@ -67,8 +72,11 @@ function listPublicEvents(params = {}, viewer = null, tenantSchoolId = null) {
     .map(e => {
       const s = getEventSettings(e.id, e);
       const o = ops.getEventOps(e.id);
+      const evStatus = eventStatus(e);
       return {
-        ...e, status: eventStatus(e),
+        ...e, status: evStatus, content_section: e.content_section || 'current',
+        official_source_url: safeUrl(e.source_url) || safeUrl(e.notice_url) || '',
+        can_internal_signup: s.signup_mode !== 'external' && evStatus === '报名中' && (e.content_section || 'current') === 'current',
         signup_mode: s.signup_mode, internal_open: s.signup_mode !== 'external',
         external_url: s.external_url, team_allowed: s.team_allowed, max_team_size: s.max_team_size,
         min_team_size: s.min_team_size, allow_teacher: s.allow_teacher, ...publicOps(o), _ops: o
@@ -91,11 +99,17 @@ function listPublicEvents(params = {}, viewer = null, tenantSchoolId = null) {
 function getPublicEvent(id, viewer = null, tenantSchoolId = null) {
   viewer = tenantViewer(viewer, tenantSchoolId);
   const e = v2.getEvent(Number(id));
-  if (!e || e.publication !== 'published') throw U.notFound('赛事不存在或未发布');
+  if (!e || e.publication !== 'published' || e.verification !== 'verified') throw U.notFound('赛事不存在或未发布');
   const o = ops.getEventOps(e.id);
   if (!ops.canViewEvent(o, viewer)) throw U.notFound('赛事不存在或未发布');
   const s = getEventSettings(e.id, e);
-  return { ...e, status: eventStatus(e), ...publicOps(o), settings: { ...s, fields: parseFields(s) } };
+  const evStatus = eventStatus(e);
+  return {
+    ...e, status: evStatus, content_section: e.content_section || 'current',
+    official_source_url: safeUrl(e.source_url) || safeUrl(e.notice_url) || '',
+    can_internal_signup: s.signup_mode !== 'external' && evStatus === '报名中' && (e.content_section || 'current') === 'current',
+    ...publicOps(o), settings: { ...s, fields: parseFields(s) }
+  };
 }
 
 /* ---------------- 报名设置（赛事中心工作人员/负责人） ---------------- */
@@ -177,31 +191,106 @@ function updateSettings(eventId, input, actor, ip = '') {
   return getEventSettings(e.id, e);
 }
 
-// 修改赛事报名起止时间，并向已报名/收藏/有草稿的同学发送时间变更通知
+// 修改赛事官方日期（报名起止与赛程），并向已报名/收藏/有草稿的同学发送时间变更通知
 function updateSchedule(eventId, input, actor, ip = '') {
   const e = v2.getEvent(Number(eventId));
   if (!e) throw U.notFound('赛事不存在');
-  const start = U.checkDate(input.signup_start ?? '', '报名开始日期');
-  const end = U.checkDate(input.signup_end ?? '', '报名截止日期');
-  if (start && end && start > end) throw U.bad('报名开始日期不能晚于截止日期');
-  const old = { signup_start: e.signup_start || '', signup_end: e.signup_end || '' };
-  if (old.signup_start === start && old.signup_end === end) return { ok: true, changed: false };
+  const kinds = ['signup_start', 'signup_end', 'preliminary', 'semifinal', 'final'];
+  const old = {}, next = {};
+  for (const k of kinds) {
+    old[k] = e[k] || '';
+    next[k] = Object.prototype.hasOwnProperty.call(input, k) ? U.checkDate(input[k] ?? '', SCHEDULE_LABELS[k]) : old[k];
+  }
+  if (next.signup_start && next.signup_end && next.signup_start > next.signup_end) throw U.bad('报名开始日期不能晚于截止日期');
+  if (!kinds.some(k => old[k] !== next[k])) return { ok: true, changed: false };
   tx(() => {
     const up = db.prepare('INSERT INTO schedules(event_id,kind,date) VALUES (?,?,?) ON CONFLICT(event_id,kind) DO UPDATE SET date=excluded.date');
-    up.run(e.id, 'signup_start', start || null); up.run(e.id, 'signup_end', end || null);
+    for (const k of kinds) if (old[k] !== next[k]) up.run(e.id, k, next[k] || null);
     v2.revision(e.id, 'V3:' + actor.name, 'schedule_update');
-    writeAudit({ actor, action: 'event_schedule_updated', targetType: 'event', targetId: e.id, oldState: `${old.signup_start}~${old.signup_end}`, newState: `${start}~${end}`, ip });
+    writeAudit({ actor, action: 'event_schedule_updated', targetType: 'event', targetId: e.id, oldState: JSON.stringify(old), newState: JSON.stringify(next), ip });
   });
-  const audience = db.prepare(`SELECT DISTINCT uid FROM (
+  const signupChanged = old.signup_start !== next.signup_start || old.signup_end !== next.signup_end;
+  const audience = signupChanged ? db.prepare(`SELECT DISTINCT uid FROM (
       SELECT user_id uid FROM competition_registrations WHERE event_id=? AND status NOT IN ('cancelled')
       UNION SELECT user_id uid FROM user_favorites WHERE event_id=?
       UNION SELECT tm.user_id uid FROM team_members tm JOIN teams t ON t.id=tm.team_id WHERE t.event_id=? AND t.status='active'
-    )`).all(e.id, e.id, e.id);
-  const fmt = v => v || '待定';
+    )`).all(e.id, e.id, e.id) : [];
+  const fmt = v => v || '本届通知未发布';
   for (const { uid } of audience) {
-    notifyUser(uid, { type: 'event_changed', title: '赛事报名时间变更', content: `你关注的赛事「${e.title}」报名时间已变更：报名开始 ${fmt(start)}，报名截止 ${fmt(end)}（原：${fmt(old.signup_start)} 至 ${fmt(old.signup_end)}），请及时调整安排。`, link: '/?id=' + e.id, eventId: e.id });
+    notifyUser(uid, { type: 'event_changed', title: '赛事报名时间变更', content: `你关注的赛事「${e.title}」报名时间已变更：报名开始 ${fmt(next.signup_start)}，报名截止 ${fmt(next.signup_end)}（原：${fmt(old.signup_start)} 至 ${fmt(old.signup_end)}），请及时调整安排。`, link: '/?id=' + e.id, eventId: e.id });
   }
-  return { ok: true, changed: true, notified: audience.length };
+  return { ok: true, changed: true, notified: audience.length, schedule: next };
 }
 
-module.exports = { eventStatus, safeUrl, defaultSettings, getEventSettings, parseFields, listPublicEvents, getPublicEvent, validateFields, validateFieldValues, updateSettings, updateSchedule };
+function eventAdminView(eventId) {
+  const e = v2.getEvent(Number(eventId));
+  if (!e) throw U.notFound('赛事不存在');
+  const s = getEventSettings(e.id, e);
+  return {
+    id: e.id, title: e.title, publication: e.publication, content_section: e.content_section || 'current',
+    verification: e.verification || 'pending', verified_at: e.verified_at || '', reviewed_by: e.reviewed_by || '',
+    source_id: e.source_id, source_name: e.source_name || '', source_url: e.source_url || '', source_type: e.source_type || '',
+    notice_url: e.notice_url || '', registration_url: e.registration_url || '',
+    signup_start: e.signup_start || '', signup_end: e.signup_end || '', preliminary: e.preliminary || '', semifinal: e.semifinal || '', final: e.final || '',
+    status: eventStatus(e), settings: { ...s, fields: parseFields(s) }
+  };
+}
+
+// 管理端：维护赛事展示分区与官方来源信息（不直接改写核验结果）
+function updateEventContent(eventId, input, actor, ip = '') {
+  const e = v2.getEvent(Number(eventId));
+  if (!e) throw U.notFound('赛事不存在');
+  const section = input.content_section === undefined ? (e.content_section || 'current') : String(input.content_section || '');
+  if (!CONTENT_SECTIONS[section]) throw U.bad('展示板块无效，只能为 current / past / publicity');
+  const oldSource = db.prepare('SELECT id,name,url,type FROM sources WHERE id=?').get(e.source_id) || { id: e.source_id, name: e.source_name || '', url: e.source_url || '', type: e.source_type || '' };
+  const nextName = input.source_name === undefined ? (oldSource.name || '') : U.reqStr(input.source_name, 100, '官方来源名称');
+  const nextType = input.source_type === undefined ? (oldSource.type || v2.sourceTypes[0]) : String(input.source_type || '');
+  if (!v2.sourceTypes.includes(nextType)) throw U.bad('来源类型无效');
+  const rawUrl = input.source_url === undefined ? (oldSource.url || '') : String(input.source_url ?? '').trim();
+  const nextUrl = rawUrl ? safeUrl(rawUrl) : '';
+  if (rawUrl && !nextUrl) throw U.bad('官方来源链接必须以 http:// 或 https:// 开头');
+  if (!nextName) throw U.bad('官方来源名称不能为空');
+  const oldSection = e.content_section || 'current';
+  tx(() => {
+    let sourceId = e.source_id;
+    if (nextName !== oldSource.name || nextType !== oldSource.type || nextUrl !== (oldSource.url || '')) {
+      const usage = db.prepare('SELECT count(*) n FROM events WHERE source_id=?').get(e.source_id).n;
+      if (usage <= 1) {
+        db.prepare('UPDATE sources SET name=?, url=?, type=? WHERE id=?').run(nextName, nextUrl || null, nextType, e.source_id);
+      } else {
+        const found = db.prepare('SELECT id FROM sources WHERE name=? AND url IS ? AND type=?').get(nextName, nextUrl || null, nextType);
+        sourceId = found ? found.id : Number(db.prepare('INSERT INTO sources(name,url,type) VALUES (?,?,?)').run(nextName, nextUrl || null, nextType).lastInsertRowid);
+        db.prepare('UPDATE events SET source_id=? WHERE id=?').run(sourceId, e.id);
+      }
+    }
+    db.prepare("UPDATE events SET content_section=?, updated_at=CURRENT_TIMESTAMP WHERE id=?").run(section, e.id);
+    v2.revision(e.id, 'V8内容:' + actor.name, 'event_content_update');
+    writeAudit({ actor, action: 'event_content_updated', targetType: 'event', targetId: e.id, oldState: oldSection, newState: section, detail: JSON.stringify({ source_name: nextName, source_url: nextUrl, source_type: nextType, content_section: section }), ip });
+  });
+  return { ok: true, event: eventAdminView(e.id) };
+}
+
+// 管理端：核验赛事（核验通过后才允许对公众展示与发布）
+function verifyEvent(eventId, input = {}, actor, ip = '') {
+  const e = v2.getEvent(Number(eventId));
+  if (!e) throw U.notFound('赛事不存在');
+  const result = String(input.result || 'verified');
+  if (!['verified', 'pending'].includes(result)) throw U.bad('核验结果只能为 verified 或 pending');
+  let verifiedDate = '';
+  if (result === 'verified') {
+    verifiedDate = input.verified_at !== undefined && input.verified_at !== '' ? U.checkDate(input.verified_at, '最后核对日期') : U.todayCN();
+    if (verifiedDate > U.todayCN()) throw U.bad('最后核对日期不能晚于今天');
+  }
+  const note = U.str(input.note, 300, '核验说明');
+  const oldState = e.verification || 'pending';
+  tx(() => {
+    db.prepare('UPDATE events SET verification=?, verified_at=?, reviewed_by=?, updated_at=CURRENT_TIMESTAMP WHERE id=?')
+      .run(result, result === 'verified' ? verifiedDate : null, actor.name, e.id);
+    db.prepare('INSERT INTO verification_records(event_id,reviewer,result,note) VALUES (?,?,?,?)').run(e.id, actor.name, result, note || null);
+    v2.revision(e.id, 'V8核验:' + actor.name, 'event_' + result);
+    writeAudit({ actor, action: result === 'verified' ? 'event_verified' : 'event_verification_reset', targetType: 'event', targetId: e.id, oldState, newState: result, detail: note || e.title, ip });
+  });
+  return { ok: true, verification: result, verified_at: result === 'verified' ? verifiedDate : null, event: eventAdminView(e.id) };
+}
+
+module.exports = { CONTENT_SECTIONS, SCHEDULE_LABELS, eventStatus, safeUrl, defaultSettings, getEventSettings, parseFields, listPublicEvents, getPublicEvent, validateFields, validateFieldValues, updateSettings, updateSchedule, eventAdminView, updateEventContent, verifyEvent };

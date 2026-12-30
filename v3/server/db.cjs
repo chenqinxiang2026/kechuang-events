@@ -911,6 +911,19 @@ INSERT OR IGNORE INTO platform_settings(setting_key,setting_value) VALUES ('plat
 
 db.prepare("INSERT OR IGNORE INTO schema_migrations(version,name) VALUES (7,'v7.0-multi-school-tenant-license-platform')").run();
 
+/* =====================================================================
+ * V8.0 增量迁移：赛事展示分区（当前赛事 / 往届回顾 / 通知公告公示类）
+ * 只追加列与索引，不修改、不删除 V2 / V3 / V5 / V7 既有数据
+ * ===================================================================== */
+function v8HasColumn(table, col) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col);
+}
+if (!v8HasColumn('events', 'content_section')) {
+  db.exec("ALTER TABLE events ADD COLUMN content_section TEXT NOT NULL DEFAULT 'current'");
+}
+db.exec("CREATE INDEX IF NOT EXISTS idx_events_public_section ON events(publication, verification, content_section)");
+db.prepare("INSERT OR IGNORE INTO schema_migrations(version,name) VALUES (8,'v8.0-content-display-verification')").run();
+
 // 通用事务封装
 function tx(fn) {
   db.exec('BEGIN IMMEDIATE');

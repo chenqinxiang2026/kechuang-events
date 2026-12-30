@@ -94,6 +94,7 @@ function createEvent(code, overrides = {}, settings = null, actorId = 1) {
     organizer: '测试主办', signup_start: shiftDate(-1), signup_end: shiftDate(5), ...overrides
   }, '测试');
   v2.transition(id, 'published', '测试');
+  db.prepare("UPDATE events SET verification='verified', verified_at=? WHERE id=?").run(shiftDate(0), id);
   if (settings) EV.updateSettings(id, settings, { id: actorId, roles: ['super_admin'], name: '超管' }, '127.0.0.1');
   return id;
 }

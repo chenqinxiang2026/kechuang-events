@@ -200,11 +200,11 @@ function listFavorites(user) {
   return db.prepare(`SELECT f.event_id, f.created_at, e.title, ss.date signup_start, se.date signup_end, e.place, c.name category
     FROM user_favorites f JOIN events e ON e.id=f.event_id JOIN categories c ON c.id=e.category_id
     LEFT JOIN schedules ss ON ss.event_id=e.id AND ss.kind='signup_start' LEFT JOIN schedules se ON se.event_id=e.id AND se.kind='signup_end'
-    WHERE f.user_id=? AND e.publication='published' ORDER BY f.created_at DESC`).all(user.id);
+    WHERE f.user_id=? AND e.publication='published' AND e.verification='verified' ORDER BY f.created_at DESC`).all(user.id);
 }
 function addFavorite(user, eventId, ip = '') {
   const e = v2.getEvent(Number(eventId));
-  if (!e || e.publication !== 'published') throw U.notFound('赛事不存在或未发布');
+  if (!e || e.publication !== 'published' || e.verification !== 'verified') throw U.notFound('赛事不存在或未发布');
   db.prepare('INSERT OR IGNORE INTO user_favorites(user_id,event_id) VALUES (?,?)').run(user.id, e.id);
   writeAudit({ actor: user, action: 'favorite_added', targetType: 'event', targetId: e.id, ip });
   return { ok: true };

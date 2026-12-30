@@ -91,7 +91,7 @@ function listOpsEvents(user, params = {}) {
   // 本学校赛事 + 全国共享赛事（可查看，但只有超级管理员可以修改其他租户/全国赛事归属）
   where.push(`(e.publication<>'draft' OR EXISTS (SELECT 1 FROM event_operations o2 WHERE o2.event_id=e.id AND o2.school_id=?))`);
   args.push(sid);
-  const rows = db.prepare(`SELECT e.id, e.code, e.title, e.scope, e.level, e.publication, e.registration_url, e.notice_url, c.name category, c.id category_id, s.name source_name, s.type source_type
+  const rows = db.prepare(`SELECT e.id, e.code, e.title, e.scope, e.level, e.publication, e.verification, e.verified_at, coalesce(e.content_section,'current') content_section, e.registration_url, e.notice_url, c.name category, c.id category_id, s.name source_name, s.url source_url, s.type source_type
     FROM events e JOIN categories c ON c.id=e.category_id JOIN sources s ON s.id=e.source_id
     WHERE ${where.join(' AND ')} ORDER BY e.id DESC LIMIT 1000`).all(...args)
     .map(r => {
@@ -104,6 +104,8 @@ function listOpsEvents(user, params = {}) {
   let list = rows;
   if (q.get('ownership')) list = list.filter(x => x.ownership === q.get('ownership'));
   if (q.get('publication')) list = list.filter(x => x.publication === q.get('publication'));
+  if (q.get('verification')) list = list.filter(x => (x.verification || 'pending') === q.get('verification'));
+  if (q.get('content_section')) list = list.filter(x => (x.content_section || 'current') === q.get('content_section'));
   if (q.get('scope')) list = list.filter(x => x.scope === q.get('scope'));
   if (q.get('featured') === '1') list = list.filter(x => x.homepage_featured);
   if (q.get('recommended') === '1') list = list.filter(x => x.is_recommended || x.recommend_level > 0);
@@ -155,6 +157,7 @@ function setEventPublication(user, eventId, action, input = {}, ip = '') {
   const targets = map[action];
   if (!targets) throw U.bad('操作无效，只能为 publish / offline / archive');
   if (!targets.includes(e.publication)) throw U.conflict(`当前发布状态「${e.publication}」不能执行该操作`);
+  if (action === 'publish' && e.verification !== 'verified') throw U.conflict('赛事尚未核验通过，请先在赛事配置中完成核验再发布');
   const nextPub = action === 'publish' ? 'published' : action === 'offline' ? 'offline' : 'archived';
   const note = U.str(input.note, 200, '操作说明');
   tx(() => {

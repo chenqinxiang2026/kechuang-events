@@ -220,16 +220,18 @@ route('GET', '/api/review/awards/:id/certificate', async (ctx) => {
 
 /* ===== 管理与配置 ===== */
 route('GET', '/api/admin/events', async () => {
-  const rows = db.prepare(`SELECT e.id, e.code, e.title, e.publication, e.registration_url, e.notice_url, c.name category, s.name source_name, s.url source_url, s.type source_type
+  const rows = db.prepare(`SELECT e.id, e.code, e.title, e.publication, e.verification, e.verified_at, coalesce(e.content_section,'current') content_section, e.registration_url, e.notice_url, c.name category, s.name source_name, s.url source_url, s.type source_type
     FROM events e JOIN categories c ON c.id=e.category_id JOIN sources s ON s.id=e.source_id ORDER BY e.id DESC`).all();
   return rows.map(e => {
     const full = v2.getEvent(e.id);
     const st = EV.getEventSettings(e.id, full);
-    return { ...e, signup_start: full.signup_start, signup_end: full.signup_end, status: EV.eventStatus(full), settings: { ...st, fields: EV.parseFields(st) } };
+    return { ...e, signup_start: full.signup_start, signup_end: full.signup_end, preliminary: full.preliminary || '', semifinal: full.semifinal || '', final: full.final || '', status: EV.eventStatus(full), settings: { ...st, fields: EV.parseFields(st) } };
   });
 }, P('event.config'));
-route('GET', '/api/admin/events/:id/settings', async (ctx) => { const e = v2.getEvent(Number(ctx.params.id)); if (!e) throw U.notFound('赛事不存在'); const st = EV.getEventSettings(e.id, e); return { event: { id: e.id, title: e.title, signup_start: e.signup_start, signup_end: e.signup_end, registration_url: e.registration_url }, settings: { ...st, fields: EV.parseFields(st) } }; }, P('event.config'));
+route('GET', '/api/admin/events/:id/settings', async (ctx) => { const view = EV.eventAdminView(ctx.params.id); return { event: view, settings: view.settings, source_types: v2.sourceTypes, sections: EV.CONTENT_SECTIONS, schedule_labels: EV.SCHEDULE_LABELS }; }, P('event.config'));
 route('PUT', '/api/admin/events/:id/settings', async (ctx) => { const st = EV.updateSettings(ctx.params.id, ctx.body, ctx.user, ctx.ip); return { ok: true, settings: { ...st, fields: EV.parseFields(st) } }; }, P('event.config'));
+route('PUT', '/api/admin/events/:id/content', async (ctx) => EV.updateEventContent(ctx.params.id, ctx.body, ctx.user, ctx.ip), P('event.manage'));
+route('POST', '/api/admin/events/:id/verify', async (ctx) => EV.verifyEvent(ctx.params.id, ctx.body, ctx.user, ctx.ip), P('event.manage'));
 route('POST', '/api/admin/events/:id/schedule', async (ctx) => EV.updateSchedule(ctx.params.id, ctx.body, ctx.user, ctx.ip), P('event.config'));
 route('POST', '/api/admin/remind', async (ctx) => RG.sendDeadlineReminders(Number(ctx.body.days ?? process.env.REMIND_DAYS ?? 3)), P('event.config'));
 route('GET', '/api/admin/role-requests', async (ctx) => AD.listRoleRequests(ctx.user, ctx.query), P('role.review'));

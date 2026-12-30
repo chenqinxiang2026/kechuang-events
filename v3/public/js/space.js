@@ -644,7 +644,7 @@
   async function renderEventConfig(view) {
     const events = await api('/api/admin/events');
     view.innerHTML = `<section class="panel"><div class="row between"><h3>选择赛事</h3><button class="btn small" id="remindBtn">立即执行截止提醒</button></div>
-      <label class="field" style="margin-top:10px"><span>赛事（含未发布，但仅已发布赛事对公网开放）</span><select id="ecEvent">${options(events.map(e => [e.id, `${e.title}（${e.publication === 'published' ? '已发布' : '未发布'} · ${e.status}）`]), '', '请选择赛事')}</select></label></section>
+      <label class="field" style="margin-top:10px"><span>赛事（含未发布与未核实，未核实赛事仅管理员可见）</span><select id="ecEvent">${options(events.map(e => [e.id, `${e.title}（${e.publication === 'published' ? '已发布' : '未发布'} · ${e.verification === 'verified' ? '已核验' : '待核实'} · ${e.status}）`]), '', '请选择赛事')}</select></label></section>
       <div id="ecBody"></div>`;
     $('#remindBtn').onclick = async () => { try { const r = await api('/api/admin/remind', { method: 'POST', body: { days: Number($('#ecDays') ? $('#ecDays').value : 3) } }); toast(`已扫描 ${r.events} 个临近截止赛事，发送 ${r.sent} 条提醒`, 'ok'); } catch (err) { toast(err.message, 'err'); } };
     $('#ecEvent').onchange = async () => {
@@ -654,6 +654,10 @@
       try {
         const d = await api('/api/admin/events/' + id + '/settings');
         const s = d.settings, e = d.event;
+        const sections = d.sections || { current: '当前赛事', past: '往届回顾', publicity: '通知公告（公示类）' };
+        const sourceTypes = d.source_types || ['官方赛事网站', '主办单位官方网站', '政府或教育主管部门网站', '学校官方通知', '学院提交', '工作人员人工录入', '其他可靠公开来源'];
+        const verified = e.verification === 'verified';
+        const pubLabels = { draft: '草稿', published: '已发布', offline: '已下架', archived: '已归档' };
         const fieldRow = (f = {}) => `<div class="field-row" data-frow>
           <label class="field"><span>字段标识（英文）</span><input data-f="key" value="${esc(f.key || '')}" placeholder="project_name"></label>
           <label class="field"><span>显示名称</span><input data-f="label" value="${esc(f.label || '')}" placeholder="项目名称"></label>
@@ -662,7 +666,23 @@
           <label class="field"><span>选项（下拉用逗号分隔）</span><input data-f="options" value="${esc((f.options || []).join('，'))}"></label>
           <label class="field"><span>提示文字</span><input data-f="placeholder" value="${esc(f.placeholder || '')}"></label>
           <button class="btn small danger" type="button" data-delrow>删除字段</button></div>`;
-        body.innerHTML = `<section class="panel"><h3>报名方式与表单字段 · ${esc(e.title)}</h3>
+        body.innerHTML = `<section class="panel"><h3>赛事内容、官方来源与核验 · ${esc(e.title)}</h3>
+          <p class="small muted" style="margin-top:4px">未核实赛事仅管理员可见；核验通过后才对公众展示，发布动作要求先核验通过。赛程日期仅填写官方通知明确公布的时间，未公布请留空，门户将显示“本届通知未发布”。</p>
+          <div class="tags" style="margin-top:8px"><span class="tag ${verified ? 'teal' : 'gray'}">${verified ? '已核验' : '待核实'}</span><span class="tag gray">最后核对：${esc(e.verified_at || '待核实')}</span><span class="tag gray">发布状态：${esc(pubLabels[e.publication] || e.publication)}</span></div>
+          <div class="form-grid" style="margin-top:10px">
+            <label class="field"><span>展示板块</span><select id="ecSection">${options(Object.entries(sections), e.content_section || 'current')}</select></label>
+            <label class="field"><span>官方来源名称</span><input id="ecSourceName" maxlength="100" value="${esc(e.source_name || '')}" placeholder="如：赛事官网 / 学校教务处"></label>
+            <label class="field"><span>官方来源链接（http/https）</span><input id="ecSourceUrl" maxlength="500" value="${esc(e.source_url || '')}" placeholder="https://..."></label>
+            <label class="field"><span>来源类型</span><select id="ecSourceType">${options(sourceTypes.map(x => [x, x]), e.source_type || sourceTypes[0])}</select></label>
+          </div>
+          <div class="row" style="margin-top:10px"><button class="btn primary small" type="button" id="ecSaveContent">保存内容与来源</button><span id="ecContentMsg" class="small"></span></div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn small primary" type="button" id="ecVerify">${verified ? '重新核验并更新核对日期' : '核验通过'}</button>
+            ${verified ? '<button class="btn small" type="button" id="ecUnverify">重置为待核实</button>' : ''}
+            <span class="small muted">核验通过后记录今天为最后核对日期。</span>
+          </div>
+        </section>
+        <section class="panel"><h3>报名方式与表单字段 · ${esc(e.title)}</h3>
           <form id="ecForm" class="stack" style="margin-top:12px">
             <div class="form-grid">
               <label class="field"><span>报名方式</span><select id="ecMode">${options([['internal', '仅站内报名'], ['external', '仅官网报名（站内仅登记意向）'], ['both', '站内报名 + 官网报名登记']], s.signup_mode)}</select></label>
@@ -676,11 +696,14 @@
             <div><div class="row between"><b class="small">动态报名字段（提交时按此校验）</b><button class="btn small" type="button" id="ecAddField">＋ 添加字段</button></div><div id="ecFields" class="stack" style="margin-top:8px">${(s.fields || []).map(fieldRow).join('')}</div></div>
             <div class="row"><button class="btn primary" type="submit">保存报名设置</button><span id="ecMsg" class="small"></span></div>
           </form></section>
-          <section class="panel"><h3>报名起止时间</h3><p class="small muted" style="margin-top:4px">修改后将向收藏该赛事、已有报名/团队的用户发送“赛事时间变更”通知（站内 + 邮件）。</p>
+          <section class="panel"><h3>官方日期（报名与赛程）</h3><p class="small muted" style="margin-top:4px">只按官方通知填写；未公布请留空。修改报名时间后会向收藏该赛事、已有报名/团队的用户发送“赛事时间变更”通知（站内 + 邮件）。</p>
             <div class="form-grid" style="margin-top:10px">
               <label class="field"><span>报名开始日期</span><input id="ecStart" type="date" value="${esc(e.signup_start || '')}"></label>
               <label class="field"><span>报名截止日期</span><input id="ecEnd" type="date" value="${esc(e.signup_end || '')}"></label>
-              <div class="span2"><button class="btn primary small" id="ecSaveTime">保存时间并通知</button></div>
+              <label class="field"><span>初赛日期</span><input id="ecPre" type="date" value="${esc(e.preliminary || '')}"></label>
+              <label class="field"><span>复赛日期</span><input id="ecSemi" type="date" value="${esc(e.semifinal || '')}"></label>
+              <label class="field"><span>决赛日期</span><input id="ecFinal" type="date" value="${esc(e.final || '')}"></label>
+              <div class="span2"><button class="btn primary small" id="ecSaveTime">保存官方日期并通知</button></div>
             </div></section>
           <section class="panel"><h3>截止提醒设置</h3><p class="small muted" style="margin-top:4px">每天由计划任务执行一次即可（npm run remind）；也可在此手动触发。同一用户同一赛事每天只提醒一次。</p>
             <div class="row" style="margin-top:10px"><label class="field"><span>提前天数</span><input id="ecDays" type="number" min="1" max="30" value="3" style="width:100px"></label></div></section>`;
@@ -688,6 +711,25 @@
         const bindDel = () => $$('[data-delrow]', fieldsBox).forEach(b => b.onclick = () => b.closest('[data-frow]').remove());
         bindDel();
         $('#ecAddField', body).onclick = () => { fieldsBox.insertAdjacentHTML('beforeend', fieldRow({ type: 'text' })); bindDel(); };
+        $('#ecSaveContent', body).onclick = async () => {
+          const msg = $('#ecContentMsg', body);
+          msg.textContent = '保存中…';
+          const payload = { content_section: $('#ecSection', body).value, source_name: $('#ecSourceName', body).value.trim(), source_url: $('#ecSourceUrl', body).value.trim(), source_type: $('#ecSourceType', body).value };
+          try {
+            await api('/api/admin/events/' + id + '/content', { method: 'PUT', body: payload });
+            toast('赛事内容与官方来源已保存', 'ok');
+            await $('#ecEvent').onchange();
+          } catch (err) { msg.innerHTML = `<span style="color:var(--err)">${esc(err.message)}</span>`; }
+        };
+        $('#ecVerify', body).onclick = async () => {
+          if (!(await confirmDialog('确认核验通过', '确认该赛事官方来源与日期已核对，并将最后核对日期记录为今天？', '核验通过'))) return;
+          try { await api('/api/admin/events/' + id + '/verify', { method: 'POST', body: { result: 'verified' } }); toast('已核验通过，赛事可在门户公开展示', 'ok'); await $('#ecEvent').onchange(); } catch (err) { toast(err.message, 'err'); }
+        };
+        const unverifyBtn = $('#ecUnverify', body);
+        if (unverifyBtn) unverifyBtn.onclick = async () => {
+          if (!(await confirmDialog('重置为待核实', '重置为待核实后，该赛事将不再对公众展示，确认继续？', '确认重置'))) return;
+          try { await api('/api/admin/events/' + id + '/verify', { method: 'POST', body: { result: 'pending' } }); toast('已重置为待核实', 'ok'); await $('#ecEvent').onchange(); } catch (err) { toast(err.message, 'err'); }
+        };
         $('#ecForm', body).onsubmit = async ev => {
           ev.preventDefault();
           const fields = $$('[data-frow]', fieldsBox).map(row => {
@@ -699,7 +741,10 @@
           try { await api('/api/admin/events/' + id + '/settings', { method: 'PUT', body: payload }); $('#ecMsg', body).innerHTML = '<span style="color:var(--ok)">已保存，已写入数据库与审计日志</span>'; toast('报名设置已保存', 'ok'); } catch (err) { $('#ecMsg', body).innerHTML = `<span style="color:var(--err)">${esc(err.message)}</span>`; }
         };
         $('#ecSaveTime', body).onclick = async () => {
-          try { const r = await api('/api/admin/events/' + id + '/schedule', { method: 'POST', body: { signup_start: $('#ecStart', body).value, signup_end: $('#ecEnd', body).value } }); toast(r.changed ? `时间已更新，已通知 ${r.notified} 位相关用户` : '时间未变化', 'ok'); } catch (err) { toast(err.message, 'err'); }
+          try {
+            const r = await api('/api/admin/events/' + id + '/schedule', { method: 'POST', body: { signup_start: $('#ecStart', body).value, signup_end: $('#ecEnd', body).value, preliminary: $('#ecPre', body).value, semifinal: $('#ecSemi', body).value, final: $('#ecFinal', body).value } });
+            toast(r.changed ? `官方日期已更新，已通知 ${r.notified} 位相关用户` : '日期未变化', 'ok');
+          } catch (err) { toast(err.message, 'err'); }
         };
       } catch (err) { body.innerHTML = stateError(err); }
     };
