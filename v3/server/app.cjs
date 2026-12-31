@@ -30,6 +30,7 @@ const TEN = require('./tenant.cjs');
 const PLAT = require('./platform.cjs');
 const SCH = require('./school.cjs');
 const AI = require('./ai.cjs');
+const { EMBLEM_WEBP } = require('./emblem-data.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const REPO = path.resolve(ROOT, '..');
@@ -504,7 +505,7 @@ const PAGES = { '/': 'index.html', '/index.html': 'index.html', '/space': 'space
 function serveStatic(req, res, pathname) {
   let rel = PAGES[pathname];
   if (!rel && /^\/s\/[A-Za-z0-9_-]{2,20}\/?$/.test(pathname)) rel = 'school.html';
-  if (!rel && pathname === '/emblem.webp') return sendRepoFile(res, 'emblem.webp', 'image/webp');
+  if (!rel && pathname === '/emblem.webp') return sendEmblem(res);
   if (!rel && pathname.startsWith('/assets/')) rel = pathname.slice(1).replace(/^assets\//, '');
   if (!rel) return false;
   const fp = path.resolve(PUBLIC, rel);
@@ -521,6 +522,20 @@ function sendRepoFile(res, rel, mime) {
   if (!fp.startsWith(path.resolve(REPO) + path.sep) || !fs.existsSync(fp)) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
   fs.createReadStream(fp).pipe(res);
+  return true;
+}
+// 校徽：优先 v3/public 或仓库根的实体文件；Railway 以 v3 为根部署、仓库根文件不在镜像内时，
+// 回退到随 v3 代码内嵌的同一张校徽，保证 /emblem.webp 不依赖构建时临时拉取。
+function sendEmblem(res) {
+  for (const fp of [path.join(PUBLIC, 'emblem.webp'), path.join(REPO, 'emblem.webp'), path.join(REPO, 'v2', 'public', 'emblem.webp')]) {
+    if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+      res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+      fs.createReadStream(fp).pipe(res);
+      return true;
+    }
+  }
+  res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Length': EMBLEM_WEBP.length });
+  res.end(EMBLEM_WEBP);
   return true;
 }
 

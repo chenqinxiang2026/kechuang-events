@@ -3,6 +3,12 @@ const { server } = require('./app.cjs');
 const { db } = require('./db.cjs');
 const mailer = require('./mailer.cjs');
 
+// 启动时幂等导入 2023 竞赛目录（只补缺失、不覆盖已有数据）；失败不阻断服务启动
+try {
+  const r = require('./catalog-seed.cjs').seedCatalog2023();
+  console.log(`[竞赛目录] 2023目录共 ${r.total} 项，本次新导入 ${r.inserted} 项，已存在跳过 ${r.skipped} 项`);
+} catch (e) { console.error('[竞赛目录] 导入失败：', e.message); }
+
 const port = Number(process.env.PORT || 3100);
 const host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => {
