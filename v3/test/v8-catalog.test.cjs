@@ -52,3 +52,21 @@ test('校徽内嵌数据与仓库根 emblem.webp 一致且为 WebP', () => {
   assert.equal(EMBLEM_WEBP.subarray(0, 4).toString(), 'RIFF');
   assert.equal(EMBLEM_WEBP.subarray(8, 12).toString(), 'WEBP');
 });
+
+test('级别分类：国家级79、国际5、省级0、校级0，level 筛选可用', () => {
+  const byLevel = lv => EV.listPublicEvents(new URLSearchParams({ level: lv }), null, null).length;
+  assert.equal(byLevel('国家级'), 79);
+  assert.equal(byLevel('国际'), 5);
+  assert.equal(byLevel('省级'), 0);
+  assert.equal(byLevel('校级'), 0);
+  for (const e of catalog.events) assert.ok(['国家级', '国际'].includes(e.level), e.title + ' ' + e.level);
+});
+
+test('首页有国家级/省级/校级分开点选的级别选项行', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  for (const lv of ['国家级', '省级', '校级']) assert.ok(html.includes(`data-level="${lv}"`), lv);
+  assert.ok(html.includes('id="levelTabs"'));
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'portal.js'), 'utf8');
+  assert.ok(js.includes('data-level-count'));
+  assert.ok(js.includes('暂无${lv}赛事'));
+});

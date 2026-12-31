@@ -59,10 +59,20 @@
     <div class="kicker">EVENT DIRECTORY</div>
     <h2>赛事大厅</h2>
     <p class="section-desc">按关键词、类别、级别与报名状态查找赛事；登录后可在赛事详情中收藏、站内报名或登记官网报名。</p>
+    <div class="level-tabs" id="levelTabs" role="tablist" aria-label="按级别分类">
+      <span class="level-tabs-label">按级别</span>
+      <button type="button" class="level-tab on" data-level="" role="tab" aria-selected="true">全部 <b data-level-count="">–</b></button>
+      <button type="button" class="level-tab" data-level="国家级" role="tab" aria-selected="false">国家级 <b data-level-count="国家级">–</b></button>
+      <button type="button" class="level-tab" data-level="省级" role="tab" aria-selected="false">省级 <b data-level-count="省级">–</b></button>
+      <button type="button" class="level-tab" data-level="校级" role="tab" aria-selected="false">校级 <b data-level-count="校级">–</b></button>
+      <button type="button" class="level-tab" data-level="国际" role="tab" aria-selected="false">国际 <b data-level-count="国际">–</b></button>
+      <button type="button" class="level-tab" data-level="院级" role="tab" aria-selected="false">院级 <b data-level-count="院级">–</b></button>
+      <button type="button" class="level-tab" data-level="其他" role="tab" aria-selected="false">其他 <b data-level-count="其他">–</b></button>
+    </div>
     <form id="filters" class="filters">
       <input name="q" placeholder="搜索赛事名称或主办单位" aria-label="搜索赛事">
       <select name="category" aria-label="分类"><option value="">全部分类</option></select>
-      <select name="level" aria-label="级别"><option value="">全部级别</option></select>
+      <input type="hidden" name="level" value="">
       <select name="scope" aria-label="范围"><option value="">全部来源</option></select>
       <select name="status" aria-label="状态">
         <option value="">全部状态</option><option>报名中</option><option>即将开始</option><option>已截止</option><option>待核实</option>

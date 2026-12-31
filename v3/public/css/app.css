@@ -113,6 +113,14 @@ p{margin:0 0 10px}
 .check{display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--ink)}
 .check input{width:16px;height:16px;accent-color:var(--blue)}
 .filters{display:flex;flex-wrap:wrap;gap:9px;padding:14px;background:#fff;border:1px solid var(--line);border-radius:var(--radius);margin:14px 0}
+.level-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:var(--radius);margin:14px 0 0}
+.level-tabs-label{font-weight:700;color:var(--ink);margin-right:2px}
+.level-tab{border:1px solid #cdd8e8;background:#f6f9ff;color:var(--ink);border-radius:999px;padding:9px 16px;font-size:15px;font-weight:650;cursor:pointer;min-height:42px;transition:.15s}
+.level-tab b{font-weight:800;color:var(--blue-600);margin-left:2px}
+.level-tab:hover{border-color:var(--blue)}
+.level-tab.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.level-tab.on b{color:#fff}
+@media (max-width:640px){.level-tab{flex:1 1 30%;padding:10px 8px}.level-tabs-label{flex:1 1 100%}}
 .filters input[name=q]{flex:1;min-width:190px}
 .msg{padding:10px 13px;border-radius:var(--radius-sm);font-size:14px;margin:8px 0}
 .msg.err{background:var(--err-bg);color:var(--err)}

@@ -63,8 +63,10 @@
     try {
       const rows = await api('/api/events?' + params.toString());
       state.events = rows;
-      $('#resultLabel').textContent = `共 ${rows.length} 项赛事` + (rows.length ? '，点击卡片查看详情与报名方式' : '');
-      box.innerHTML = rows.length ? rows.map(cardHtml).join('') : '<div class="state empty">暂无符合条件的赛事，试试调整筛选条件。</div>';
+      const lv = state.filters.level || '';
+      $('#resultLabel').textContent = (lv ? lv + '赛事 · ' : '') + `共 ${rows.length} 项赛事` + (rows.length ? '，点击卡片查看详情与报名方式' : '');
+      const emptyText = lv ? `暂无${lv}赛事。` + (lv === '省级' || lv === '校级' ? '该级别赛事发布后会在这里显示，可先切换到“全部”或“国家级”查看。' : '试试调整其他筛选条件。') : '暂无符合条件的赛事，试试调整筛选条件。';
+      box.innerHTML = rows.length ? rows.map(cardHtml).join('') : `<div class="state empty">${esc(emptyText)}</div>`;
     } catch (err) {
       box.innerHTML = `<div class="state error">赛事加载失败：${esc(err.message)}<div style="margin-top:10px"><button class="btn small" id="retryEvents">重试</button></div></div>`;
       const b = $('#retryEvents'); if (b) b.onclick = loadEvents;
@@ -296,10 +298,22 @@
       if (m.site.contact) $('#footContact').textContent = m.site.contact;
       if (m.site.note) $('#footNote').textContent = m.site.note;
     }
-    for (const [k, values] of Object.entries({ category: m.categories, level: m.levels, scope: m.scopes })) {
+    for (const [k, values] of Object.entries({ category: m.categories, scope: m.scopes })) {
       const sel = $('#filters [name=' + k + ']');
       for (const v of values) sel.add(new Option(v, v));
     }
+    function setLevel(level) {
+      $('#filters [name=level]').value = level;
+      document.querySelectorAll('#levelTabs .level-tab').forEach(b => {
+        const on = b.dataset.level === level;
+        b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+    }
+    document.querySelectorAll('#levelTabs .level-tab').forEach(b => b.addEventListener('click', () => {
+      setLevel(b.dataset.level);
+      state.filters = Object.fromEntries(new FormData($('#filters')).entries());
+      loadEvents();
+    }));
     await refreshMe();
     const noticesData = await Promise.all([
       api('/api/announcements').catch(() => ({ rows: [] })),
@@ -310,12 +324,16 @@
     $('#filters').addEventListener('submit', ev => {
       ev.preventDefault(); const f = new FormData(ev.target); state.filters = Object.fromEntries(f.entries()); loadEvents();
     });
-    $('#filters').addEventListener('reset', () => setTimeout(() => { state.filters = {}; loadEvents(); }, 0));
+    $('#filters').addEventListener('reset', () => setTimeout(() => { setLevel(''); state.filters = {}; loadEvents(); }, 0));
     document.addEventListener('click', ev => {
       const d = ev.target.closest('[data-detail]'); if (d) { ev.preventDefault(); openDetail(d.dataset.detail); return; }
       const f = ev.target.closest('[data-fav]'); if (f) { ev.preventDefault(); toggleFavorite(f.dataset.fav); }
     });
     const all = noticesData[2] || [];
+    document.querySelectorAll('[data-level-count]').forEach(el => {
+      const lv = el.dataset.levelCount;
+      el.textContent = lv ? all.filter(e => e.level === lv).length : all.length;
+    });
     state.events = all; renderOverview(all); renderTimeline(all);
     await Promise.all([loadEvents(), loadPast()]);
     const qid = new URLSearchParams(location.search).get('id');
