@@ -9,6 +9,12 @@ try {
   console.log(`[竞赛目录] 2023目录共 ${r.total} 项，本次新导入 ${r.inserted} 项，已存在跳过 ${r.skipped} 项`);
 } catch (e) { console.error('[竞赛目录] 导入失败：', e.message); }
 
+// 启动时幂等创建/恢复演示账号（普通学生角色，密码见 demo-seed.cjs）；失败不阻断服务启动
+try {
+  const d = require('./demo-seed.cjs').seedDemoAccount();
+  console.log(`[演示账号] ${d.email}（${d.created ? '新建' : '已存在，密码已恢复'}，角色 ${d.roles.join(',')}）`);
+} catch (e) { console.error('[演示账号] 创建失败：', e.message); }
+
 const port = Number(process.env.PORT || 3100);
 const host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => {

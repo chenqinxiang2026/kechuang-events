@@ -344,5 +344,5 @@ module.exports = {
   COOKIE_NAME, hashPassword, verifyPassword, hashCode, getAuthUser, loadUserRoles, loadPermissions,
   hasPerm, hasRole, requirePerm, createSession, sessionFromToken, destroySession, destroyUserSessions,
   cookieHeader, clearCookieHeader, sendCode, verifyCode, register, loginPassword, loginCode,
-  resetPassword, changePassword, changeEmail, checkIpRate, resetIpRate
+  resetPassword, changePassword, changeEmail, checkIpRate, resetIpRate, createUser
 };

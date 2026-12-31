@@ -70,3 +70,18 @@ test('首页有国家级/省级/校级分开点选的级别选项行', () => {
   assert.ok(js.includes('data-level-count'));
   assert.ok(js.includes('暂无${lv}赛事'));
 });
+
+test('演示账号种子：幂等创建、普通学生角色、密码可登录校验', async () => {
+  const { seedDemoAccount, DEMO_EMAIL, DEMO_PASSWORD } = require('../server/demo-seed.cjs');
+  const auth = require('../server/auth.cjs');
+  const first = seedDemoAccount();
+  assert.equal(first.email, DEMO_EMAIL);
+  assert.deepEqual(first.roles, ['student']);
+  const second = seedDemoAccount();
+  assert.equal(second.created, false);
+  assert.equal(db.prepare('SELECT count(*) n FROM users WHERE email=?').get(DEMO_EMAIL).n, 1);
+  const r = await auth.loginPassword({ email: DEMO_EMAIL, password: DEMO_PASSWORD, ip: '127.0.0.1', ua: 'test' });
+  assert.equal(r.user.email, DEMO_EMAIL);
+  assert.deepEqual(r.user.roles, ['student']);
+  assert.ok(!r.user.is_platform_admin);
+});
