@@ -40,10 +40,13 @@ const MAX_JSON = 1024 * 1024;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 
 function siteInfo() {
+  const fallbackContact = '咨询电话：13536836192；如有疑问加微信联系：13536836192';
   try {
     const data = JSON.parse(fs.readFileSync(path.join(REPO, 'events.json'), 'utf8'));
-    return { site: data.site || {}, notices: Array.isArray(data.notices) ? data.notices : [] };
-  } catch { return { site: {}, notices: [] }; }
+    const site = data.site || {};
+    if (!site.contact) site.contact = fallbackContact;
+    return { site, notices: Array.isArray(data.notices) ? data.notices : [] };
+  } catch { return { site: { contact: fallbackContact }, notices: [] }; }
 }
 
 /* ---------------- 请求上下文 ---------------- */

@@ -293,6 +293,7 @@
       $('#brandName').innerHTML = `${esc(m.site.department || '广东科技学院')}<small>${esc(m.site.title || '科创赛事中心')}</small>`;
       if (m.site.intro) $('#heroIntro').textContent = m.site.intro;
       $('#footDept').textContent = m.site.department || '广东科技学院科创部门';
+      if (m.site.contact) $('#footContact').textContent = m.site.contact;
       if (m.site.note) $('#footNote').textContent = m.site.note;
     }
     for (const [k, values] of Object.entries({ category: m.categories, level: m.levels, scope: m.scopes })) {
