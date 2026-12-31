@@ -41,12 +41,13 @@
     const fav = state.favorites.has(e.id);
     const modeTag = e.internal_open ? '<span class="tag teal">支持站内报名</span>' : '<span class="tag gray">官网报名</span>';
     const actionLabel = canInternalSignup(e) ? '查看详情与报名' : '查看详情';
-    return `<article class="event-card">
-      <div class="tags"><span class="tag">${esc(e.category)}</span><span class="tag">${esc(e.level || '级别待核实')}</span>${modeTag}${eventBadge(e)}</div>
+    const levelClass = { '国家级': 'level-national', '国际': 'level-intl', '省级': 'level-province', '校级': 'level-school' }[e.level] || 'level-other';
+    return `<article class="event-card" data-level="${esc(e.level || '')}">
+      <div class="tags"><span class="tag">${esc(e.category)}</span><span class="tag ${levelClass}">${esc(e.level || '级别待核实')}</span>${modeTag}${eventBadge(e)}</div>
       <h3>${esc(e.title)}</h3>
       <div class="meta">来源 · ${esc(e.scope)}　｜　主办 · ${esc(e.organizer || '待核实')}</div>
       <div class="meta small">${sourceInlineHtml(e)}　｜　最后核对：${esc(fmtCheckedDate(e.verified_at))}</div>
-      <p class="muted small">${esc(e.intro || '赛事介绍待官方通知。')}</p>
+      <p class="muted small intro">${esc(e.intro || '赛事介绍待官方通知。')}</p>
       <div class="meta"><b>报名截止</b>　${esc(fmtOfficialDate(e.signup_end))}<br>比赛时间　${esc(fmtOfficialDate(e.final || e.preliminary || e.semifinal))}</div>
       <div class="foot">
         <button class="btn primary small" data-detail="${e.id}">${actionLabel}</button>
@@ -157,7 +158,7 @@
       ? `<div class="msg warn">请注意：<b>站内登记不等于官方报名</b>。官网报名需你本人前往官方渠道完成；站内登记仅用于赛事中心掌握意向，不会替你提交官网报名，也不代表已报名成功。</div>` : '';
     modal({
       title: e.title, size: 'wide',
-      html: `<div class="tags">${`<span class="tag">${esc(e.category)}</span><span class="tag">${esc(e.level || '级别待核实')}</span><span class="tag gray">${esc(e.scope)}</span>`}${eventBadge(e)}<span class="tag teal">${esc({ internal: '站内报名', external: '官网报名', both: '站内报名 / 官网报名均可' }[s.signup_mode] || '')}</span></div>
+      html: `<div class="tags">${`<span class="tag">${esc(e.category)}</span><span class="tag ${{ '国家级': 'level-national', '国际': 'level-intl', '省级': 'level-province', '校级': 'level-school' }[e.level] || 'level-other'}">${esc(e.level || '级别待核实')}</span><span class="tag gray">${esc(e.scope)}</span>`}${eventBadge(e)}<span class="tag teal">${esc({ internal: '站内报名', external: '官网报名', both: '站内报名 / 官网报名均可' }[s.signup_mode] || '')}</span></div>
         <div class="detail-section"><h4>赛事信息</h4><dl class="kv">${info}</dl></div>
         ${trustHtml}
         ${s.instructions ? `<div class="detail-section"><h4>报名说明</h4><p class="small" style="white-space:pre-wrap">${esc(s.instructions)}</p></div>` : ''}

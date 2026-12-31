@@ -247,3 +247,125 @@ footer span{color:#b9c7e2}
   .modal-head,.modal-body,.modal-foot{padding-left:16px;padding-right:16px}
   .main-top h1{font-size:19px}
 }
+/* ============ V8.1 视觉美化：清爽高校科创风（蓝白 + 青绿/暖橙点缀） ============ */
+:root{
+  --blue:#1f5cff; --blue-600:#1748d6; --teal:#0db5a4; --accent:#ff8a3d;
+  --ink:#16233c; --muted:#5b6b84; --line:#e3eaf6; --bg:#f3f7fd;
+  --radius-lg:22px; --radius:16px; --radius-sm:12px;
+  --shadow:0 16px 38px rgba(23,58,140,.13); --shadow-sm:0 6px 20px rgba(23,58,140,.07);
+}
+body{background:linear-gradient(180deg,#eaf2ff 0,#f3f7fd 340px,#f6f9fe 100%)}
+::selection{background:#bfd4ff}
+
+/* 顶部导航：毛玻璃 + 胶囊悬停 */
+.top{background:rgba(255,255,255,.86);box-shadow:0 6px 24px rgba(23,58,140,.06)}
+.brand img{width:46px;height:46px;background:#fff;padding:3px;box-shadow:0 4px 14px rgba(23,58,140,.14)}
+.brand{font-size:17px}
+.navlinks{gap:4px}
+.navlinks a{padding:8px 13px;border-radius:999px;transition:.18s}
+.navlinks a:hover{background:var(--blue-50);color:var(--blue-600)}
+.btn{border-radius:12px;padding:10px 18px;transition:transform .18s,box-shadow .18s,filter .18s}
+.btn:hover{transform:translateY(-1px)}
+.btn.primary{background:linear-gradient(135deg,#2f6bff,#1748d6);box-shadow:0 8px 20px rgba(31,92,255,.28)}
+.btn.primary:hover{box-shadow:0 12px 26px rgba(31,92,255,.34)}
+
+/* Hero：深蓝渐变 + 光晕 + 波浪底边 */
+.hero{background:radial-gradient(560px 300px at 88% -10%,rgba(45,212,191,.45),transparent 60%),radial-gradient(520px 320px at -8% 110%,rgba(59,130,246,.5),transparent 60%),linear-gradient(118deg,#0a1a3d 0%,#123a8f 55%,#0b5e6b 115%)}
+.hero-inner{padding:68px 0 76px}
+.eyebrow{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);padding:6px 14px;border-radius:999px;color:#cfe2ff}
+.hero h1{font-size:clamp(36px,5vw,60px);line-height:1.18}
+.hero h1 em{background:linear-gradient(92deg,#7df0dc,#8fc2ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{font-size:16px;line-height:1.8}
+.hero .btn.primary{background:linear-gradient(135deg,#ffb03d,#ff8a3d);color:#fff;box-shadow:0 12px 28px rgba(255,138,61,.4);padding:13px 26px;font-size:15px}
+.hero .btn.ghost{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.35);padding:13px 24px;font-size:15px}
+.hero .btn.ghost:hover{background:rgba(255,255,255,.2)}
+.hero-art{filter:drop-shadow(0 18px 34px rgba(0,0,0,.25))}
+
+/* 概览指标：浮起卡片 + 彩色顶条 */
+.overview{margin-top:-34px;position:relative;z-index:2;gap:14px}
+.metric{border:0;border-radius:18px;padding:20px;box-shadow:var(--shadow-sm);position:relative;overflow:hidden}
+.metric::before{content:"";position:absolute;inset:0 0 auto;height:5px;background:linear-gradient(90deg,#2f6bff,#0db5a4)}
+.metric:nth-child(2)::before{background:linear-gradient(90deg,#0db5a4,#34d399)}
+.metric:nth-child(3)::before{background:linear-gradient(90deg,#ffb03d,#ff8a3d)}
+.metric:nth-child(4)::before{background:linear-gradient(90deg,#8b5cf6,#ec4899)}
+.metric b{font-size:34px}
+.metric span{font-weight:600}
+
+/* 区块标题 */
+.section{padding-top:52px}
+.kicker{display:inline-flex;align-items:center;gap:8px}
+.kicker::before{content:"";width:22px;height:4px;border-radius:4px;background:linear-gradient(90deg,var(--blue),var(--teal))}
+.section h2{font-size:clamp(25px,3vw,34px)}
+.section-desc{font-size:15px;max-width:760px}
+
+/* 级别点选：分段胶囊 */
+.level-tabs{border:0;box-shadow:var(--shadow-sm);border-radius:18px;padding:14px;gap:9px}
+.level-tabs-label{font-size:15px;padding:0 4px}
+.level-tab{background:#f2f6ff;border-color:#dbe6fb;padding:10px 18px;box-shadow:inset 0 0 0 1px transparent}
+.level-tab:hover{background:#e6efff;transform:translateY(-1px)}
+.level-tab.on{background:linear-gradient(135deg,#2f6bff,#1748d6);border-color:transparent;box-shadow:0 10px 22px rgba(31,92,255,.3)}
+.level-tab b{background:rgba(31,92,255,.12);border-radius:999px;padding:1px 9px}
+.level-tab.on b{background:rgba(255,255,255,.22)}
+
+/* 筛选区 */
+.filters{border:0;box-shadow:var(--shadow-sm);border-radius:18px;padding:16px}
+.filters input,.filters select{border-radius:12px;padding:11px 14px;background:#f8fbff}
+.filters input:focus,.filters select:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(31,92,255,.14);outline:0;background:#fff}
+#resultLabel{font-weight:650;color:var(--blue-600);margin:2px 2px 0}
+
+/* 赛事卡片 */
+.cards{gap:18px}
+.event-card{border:0;border-radius:20px;padding:22px;gap:10px;box-shadow:var(--shadow-sm);position:relative;overflow:hidden}
+.event-card::before{content:"";position:absolute;inset:0 auto 0 0;width:5px;background:linear-gradient(180deg,#2f6bff,#0db5a4)}
+.event-card[data-level="国际"]::before{background:linear-gradient(180deg,#8b5cf6,#ec4899)}
+.event-card[data-level="省级"]::before{background:linear-gradient(180deg,#0db5a4,#34d399)}
+.event-card[data-level="校级"]::before{background:linear-gradient(180deg,#ffb03d,#ff8a3d)}
+.event-card:hover{transform:translateY(-5px);box-shadow:var(--shadow)}
+.event-card h3{font-size:19px;line-height:1.45}
+.event-card .intro{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.7}
+.event-card .foot{border-top:1px solid var(--line)}
+.tag{padding:4px 11px;font-weight:700}
+.tag.level-national{background:#e3ecff;color:#1748d6}
+.tag.level-intl{background:#f1e8ff;color:#6d28d9}
+.tag.level-province{background:#dcf7f0;color:#0a7c6c}
+.tag.level-school{background:#ffedd9;color:#b45a08}
+.tag.level-other{background:#eef1f6;color:#52627a}
+
+/* 面板 / 时间线 / 指南 */
+.panel{border:0;border-radius:20px;box-shadow:var(--shadow-sm);padding:22px}
+.guide-card{transition:transform .18s,box-shadow .18s}
+.guide-card:hover{transform:translateY(-4px);box-shadow:var(--shadow)}
+.guide-card .tag{font-size:14px;padding:6px 14px;background:linear-gradient(135deg,#2f6bff,#0db5a4);color:#fff}
+.timeline-item{padding:15px 4px}
+.timeline-item time{background:var(--blue-50);border-radius:10px;padding:5px 10px;height:fit-content;text-align:center}
+.state{border-radius:20px;padding:44px 22px;font-size:15px}
+
+/* 页脚 */
+footer{background:linear-gradient(118deg,#0a1a3d,#123a8f 70%,#0b5e6b);margin-top:72px;padding:36px 0;line-height:1.9}
+#footContact{font-weight:700;color:#ffe1c2}
+
+/* 工作台同风格 */
+.sidebar{background:linear-gradient(180deg,#0a1a3d,#123a8f 80%,#0b5e6b)}
+.side-menu a.on{background:linear-gradient(135deg,#2f6bff,#0db5a4)}
+.metric,.stat-row .metric{border-radius:16px}
+
+/* 手机端 */
+@media(max-width:760px){
+  body{font-size:15px}
+  .navlinks a{padding:8px 11px;white-space:nowrap}
+  .hero-inner{padding:44px 0 58px}
+  .hero .row .btn{flex:1;justify-content:center;padding:13px 10px}
+  .overview{margin-top:-26px;gap:10px}
+  .metric{padding:16px}
+  .metric b{font-size:27px}
+  .section{padding-top:40px}
+  .level-tabs{padding:12px}
+  .level-tab{flex:1 1 29%;padding:11px 6px;font-size:15px}
+  .filters{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .filters input[name=q]{grid-column:1/-1;min-width:0}
+  .filters .btn{min-height:46px}
+  .event-card{padding:19px}
+  .panel{padding:18px}
+  footer .shell{flex-direction:column;gap:4px}
+}
+@media(max-width:400px){.level-tab{flex:1 1 44%}}
